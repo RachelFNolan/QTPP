@@ -69,16 +69,18 @@ Topic penalties from `alternate_subcategory` are added on top of this blend
 (each pair score is capped at 1): +0.5 when two questions share an alternate
 subcategory (a "family"; catch-alls such as Misc Literature are ignored), half
 that when the shared family is only a classifier guess for a question with a
-blank alternate subcategory, and +0.25 when questions in different categories
-share a theme (for example Hinduism and the Ramayana). The browser workspace
-exposes these under the soft scoring weights.
+blank alternate subcategory, and a configured theme penalty when questions in
+different categories share a theme. The browser workspace exposes these under
+the soft scoring weights. Its theme penalty is set to +0.25 by default, but
+the shipped taxonomy contains no themes, so it currently adds nothing.
 
 The **Shared alternate subcategory penalty** and **Cross-category theme
 penalty** fields set the amounts added for those pair matches. **Guess missing
 alternate subcategories** enables curated family guesses for questions with a
 blank tag; a guessed match counts at half the family penalty. The text-only
 and topic-only scorers change the base similarity calculation, but configured
-family and theme penalties are still applied.
+family and theme penalties are still applied when their respective matches
+exist.
 
 The default searchable text uses sanitized question wording when available
 (otherwise the original wording) and primary answers. For bonuses it includes

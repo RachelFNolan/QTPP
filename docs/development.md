@@ -47,6 +47,102 @@ suite when appropriate. Documentation-only changes should at minimum be
 checked for accurate commands, valid relative links, and consistency with the
 current UI and API.
 
+## Local conflict-evaluation pools
+
+`python3 -m calibration.prepare_conflict_pools SOURCE OUTPUT --difficulty 8`
+groups pre-2025 question extracts into per-source-set JSON files at the chosen
+numeric difficulty. `OUTPUT` must not already exist. Keep the output in a
+local-only excluded directory: it contains question text. Confirm its Git
+exclusion separately; local exclusions are not a backup.
+
+The manifest records source hashes, question provenance, excluded sets, and
+questions rejected by the current pool importer. Raw per-set files preserve all
+selected records, including numeric difficulty; scoring-pool files contain
+only importable records and can therefore be incomplete. The importer currently
+does not retain numeric question difficulty in the domain model. Matching
+difficulty across a source set relies on the evaluation's stated assumption
+that questions within a tournament share its difficulty.
+
+### Local pair scoring
+
+To score pairs from prepared raw pools, run from the repository root:
+
+```sh
+python3 -m calibration.score_conflict_pairs RAW_POOL.json --pair FIRST_ID SECOND_ID
+```
+
+Replace the placeholders with a prepared `*.raw.json` path and two distinct
+question IDs from that pool. Repeat `--pair FIRST_ID SECOND_ID` to score
+additional pairs. To score across tournaments, add each additional pool with
+`--additional-pool OTHER_RAW_POOL.json`; all questions in all selected pools
+must have the same numeric difficulty, and source-set and question IDs must be
+unique. Keep development and held-out sources separate; the command does not
+enforce a study split or check for repeated question text.
+
+The command uses all selected questions as one scoring corpus, so scores can
+change when its contents change. It applies the workspace's default balanced
+scorer and topic options without saved judgments.
+
+The adapter reads bonus text and topic metadata even when `values` or
+`difficultyModifiers` are absent; it does not invent those fields or change the
+workspace importer. It prints JSON containing source set IDs, raw-file SHA-256
+hashes, question count, requested IDs, and scores, but not question text. For
+multiple pools, output includes a `sources` array and the shared `difficulty`;
+single-pool output retains `set_id` and `raw_pool_sha256`. Keep any saved output
+local. Scores alone are not conflict judgments, and this command does not
+check packet-template eligibility.
+
+### Development timing review
+
+The local timing pilot constructs one randomized ACF Winter final packet from
+the provisional development sources and creates a blind review of 20 pairs.
+Ten are among the baseline's top ten and ten are sampled from the remaining
+packet pairs; their individual sampling methods are stored in the separate
+manifest, not shown to the reviewer. These development results are exploratory,
+not held-out accuracy estimates.
+
+With the prepared source directory and its `provisional-split.json`, run:
+
+```sh
+python3 -m calibration.timing_conflict_pilot create SOURCE OUTPUT --seed 20261124
+```
+
+Pool preparation does not create the split manifest. Prepare it separately
+after checking source-set separation and cross-set duplicates: it must contain
+the numeric `difficulty`, `preparation_manifest_sha256`, and
+`development_sets` and `held_out_sets` arrays. Each entry identifies a source
+with `set_id`, `raw_file`, and the raw file's SHA-256 as `sha256`. Paths must
+remain inside `SOURCE`. The timing workflow reads question text only from the
+development entries.
+
+`OUTPUT` must not exist and must be local-only: its review contains question
+text. Time the review separately, and enter `too_similar`, `fine_together`,
+or `unsure` on each `Label:` line without changing the displayed questions.
+Then validate and record judgments to a new local file without overwriting the
+review:
+
+```sh
+python3 -m calibration.timing_conflict_pilot import SOURCE OUTPUT JUDGMENTS.json
+```
+
+The importer checks source and split hashes, the template, the reproducible
+packet and sample, and the review text and labels. It preserves unanswered
+labels as unreviewed and does not change the app's label cache.
+
+After all original judgments are recorded, a separate blind follow-up can
+cover the previously unreviewed pairs in the top 20 of the baseline and a
+text-only ablation, using the same development packet:
+
+```sh
+python3 -m calibration.timing_conflict_pilot follow-up SOURCE OUTPUT FOLLOW_UP
+python3 -m calibration.timing_conflict_pilot import-follow-up SOURCE OUTPUT FOLLOW_UP FOLLOW_UP_JUDGMENTS.json
+```
+
+`FOLLOW_UP` and its judgments file must not already exist. Keep both local.
+The follow-up validates the original review and judgments, preserves them
+unchanged, and hides each pair's ranking membership from the reviewer. It is
+an exploratory development comparison, not a held-out result.
+
 ## Keeping documentation current
 
 Update documentation in the same change as the behavior it describes.

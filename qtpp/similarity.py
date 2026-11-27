@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Protocol
 
-from .model import Bonus, QuestionSet, Tossup
+from .model import Bonus, QuestionMetadata, QuestionSet, Tossup
 from .taxonomy import ThemeSpec, load_taxonomy
 
 _TOKEN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
@@ -34,8 +34,29 @@ class PairScorer(Protocol):
     def score(self, first_id: str, second_id: str) -> float: ...
 
 
-def question_text(question: Tossup | Bonus) -> str:
+@dataclass(frozen=True, slots=True)
+class ScoringQuestion:
+    """Precomputed question text and topic metadata for scoring."""
+
+    metadata: QuestionMetadata
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScoringPool:
+    """A scoring corpus without import or export metadata."""
+
+    tossups: tuple[ScoringQuestion, ...]
+    bonuses: tuple[ScoringQuestion, ...]
+
+
+ScorableQuestion = Tossup | Bonus | ScoringQuestion
+
+
+def question_text(question: ScorableQuestion) -> str:
     """Searchable text for a question: sanitized prose plus primary answers."""
+    if isinstance(question, ScoringQuestion):
+        return question.text
     if isinstance(question, Tossup):
         parts = [
             question.question_sanitized or question.question,
@@ -127,7 +148,7 @@ class CombinedSimilarity:
 
 
 def question_topics(
-    questions: Iterable[Tossup | Bonus],
+    questions: Iterable[ScorableQuestion],
 ) -> dict[str, tuple[str, str, str | None]]:
     return {
         question.metadata.id: (
@@ -147,7 +168,7 @@ def _normalize_family(value: str) -> str:
 
 
 def question_families(
-    questions: Iterable[Tossup | Bonus],
+    questions: Iterable[ScorableQuestion],
     curated: Mapping[str, Iterable[str]] | None = None,
     excluded: Iterable[str] = GENERIC_FAMILIES,
     aliases: Mapping[str, str] | None = None,
@@ -212,7 +233,7 @@ class FamilyPenaltyScorer:
 
 
 def question_themes(
-    questions: Iterable[Tossup | Bonus],
+    questions: Iterable[ScorableQuestion],
     themes: Iterable[ThemeSpec],
     aliases: Mapping[str, str] | None = None,
 ) -> dict[str, frozenset[str]]:
@@ -273,7 +294,7 @@ class ThemePenaltyScorer:
         return value
 
 
-def question_categories(questions: Iterable[Tossup | Bonus]) -> dict[str, str]:
+def question_categories(questions: Iterable[ScorableQuestion]) -> dict[str, str]:
     return {q.metadata.id: q.metadata.topic.category for q in questions}
 
 
@@ -328,7 +349,7 @@ def load_curated_families(path: str | Path) -> dict[str, list[str]]:
 
 
 def build_similarity(
-    pool: QuestionSet,
+    pool: QuestionSet | ScoringPool,
     weights: SimilarityWeights = SimilarityWeights(),
     text_scorer: PairScorer | None = None,
     *,
@@ -377,7 +398,7 @@ def build_similarity(
     region_categories are affected. Tags are explicit inputs, never inferred
     silently.
     """
-    questions: list[Tossup | Bonus] = [*pool.tossups, *pool.bonuses]
+    questions: list[ScorableQuestion] = [*pool.tossups, *pool.bonuses]
     if text_scorer is None:
         texts = {question.metadata.id: question_text(question) for question in questions}
         text_scorer = TfidfSimilarity(texts)

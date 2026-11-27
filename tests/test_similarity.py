@@ -14,9 +14,11 @@ from qtpp import (
     build_similarity,
     load_curated_families,
     load_question_pool_csv,
+    load_taxonomy,
     question_families,
 )
 from qtpp.similarity import CombinedSimilarity, primary_answer
+from qtpp.taxonomy import ThemeSpec
 
 POOL = Path(__file__).resolve().parents[1] / "Test Questions" / "2025 ACF Winter Question Pool.csv"
 
@@ -143,14 +145,39 @@ class SimilarityTests(unittest.TestCase):
                 tossup("rel", "Religion", "Hinduism", "Describe this faith."),
                 tossup("lit", "Literature", None, "The Ramayana tells of Rama."),
                 tossup("lit2", "Literature", None, "A play about a Danish prince."),
+                tossup("lit3", "Literature", None, "Another question about the Ramayana."),
                 tossup("rel2", "Religion", None, "Describe this other faith."),
             ),
         )
         plain = build_similarity(pool, SimilarityWeights(0, 0, 0.0001))
-        themed = build_similarity(pool, SimilarityWeights(0, 0, 0.0001), theme_penalty=0.2)
+        theme = ThemeSpec("Indian religion and literature", frozenset({"hinduism"}), ("Ramayana",))
+        themed = build_similarity(
+            pool, SimilarityWeights(0, 0, 0.0001), theme_penalty=0.2, themes=[theme]
+        )
         self.assertAlmostEqual(plain.score("rel", "lit") + 0.2, themed.score("rel", "lit"))
         self.assertAlmostEqual(plain.score("lit2", "rel2"), themed.score("lit2", "rel2"))
-        self.assertAlmostEqual(plain.score("lit", "lit2"), themed.score("lit", "lit2"))
+        self.assertAlmostEqual(plain.score("lit", "lit3"), themed.score("lit", "lit3"))
+
+    def test_default_theme_penalty_does_not_change_scores_without_themes(self) -> None:
+        self.assertFalse(load_taxonomy().themes)
+        pool = QuestionSet(
+            QuestionSetMetadata("t", "t", 2025, None),
+            (
+                Tossup(
+                    QuestionMetadata("rel", Topic("Religion", "Sub", "Hinduism")),
+                    "Describe this faith.",
+                    "a",
+                ),
+                Tossup(
+                    QuestionMetadata("lit", Topic("Literature", "Sub")),
+                    "The Ramayana tells of Rama.",
+                    "a",
+                ),
+            ),
+        )
+        plain = build_similarity(pool)
+        themed = build_similarity(pool, theme_penalty=0.2)
+        self.assertAlmostEqual(plain.score("rel", "lit"), themed.score("rel", "lit"))
 
 
 if __name__ == "__main__":

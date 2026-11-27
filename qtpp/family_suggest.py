@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
-from .model import Bonus, QuestionSet, Tossup
-from .similarity import TfidfSimilarity, question_text
+from .model import QuestionSet
+from .similarity import ScorableQuestion, ScoringPool, TfidfSimilarity, question_text
 from .taxonomy import Taxonomy, label_texts, normalize
 
 # Maps (question texts, label texts) to a similarity matrix [question][label].
@@ -124,10 +124,10 @@ def get_backend(name: str, model: str | None = None) -> SimilarityFn:
 
 
 def questions_missing_family(
-    pool: QuestionSet,
+    pool: QuestionSet | ScoringPool,
     curated: Mapping[str, object] | None = None,
     subcategories: Iterable[str] | None = None,
-) -> list[Tossup | Bonus]:
+) -> list[ScorableQuestion]:
     """Questions with a blank alternate subcategory and no curated entry.
 
     subcategories optionally restricts the result to those primary subcategories.
@@ -144,7 +144,7 @@ def questions_missing_family(
 
 
 def suggest_families(
-    pool: QuestionSet,
+    pool: QuestionSet | ScoringPool,
     labels: Mapping[str, Sequence[str]],
     similarity: SimilarityFn = tfidf_similarity,
     *,
@@ -201,7 +201,7 @@ def _top_k_mean(values: Sequence[float], k: int = 3) -> float:
 
 
 def suggest_with_taxonomy(
-    pool: QuestionSet,
+    pool: QuestionSet | ScoringPool,
     taxonomy: Taxonomy,
     similarity: SimilarityFn = tfidf_similarity,
     *,
@@ -357,7 +357,7 @@ def approve_suggestions(path: str | Path, auto_only: bool = False) -> dict[str, 
 
 
 def suggested_tags(
-    pool: QuestionSet,
+    pool: QuestionSet | ScoringPool,
     taxonomy: Taxonomy | None = None,
     similarity: SimilarityFn = tfidf_similarity,
     **options: object,

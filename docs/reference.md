@@ -184,11 +184,12 @@ recommended default based on the checked-in benchmark. Run
 
 ## Topic-family and time/place tools
 
-The browser workspace applies these penalties by default (shared alternate
+The browser workspace configures these penalties by default (shared alternate
 subcategory 0.5, cross-category theme 0.25, guessed families half the family
-penalty); the `topic_penalties` object in the `/api/generate` request
-(`family_penalty`, `theme_penalty`, `classify_missing`) overrides them. In the
-Python API they are opt-in. `build_similarity(pool,
+penalty). The shipped taxonomy has no themes, so the theme penalty currently
+has no effect in the workspace. The `topic_penalties` object in the
+`/api/generate` request (`family_penalty`, `theme_penalty`, `classify_missing`)
+overrides them. In the Python API they are opt-in. `build_similarity(pool,
 family_penalty=0.5)` adds a pair penalty when two questions share a family.
 By default, a question's `alternate_subcategory` is its family, compared
 case-insensitively; catch-alls such as Misc Literature, Misc Arts, and Other
@@ -199,11 +200,12 @@ with `load_curated_families(...)`. An empty curated list removes a question's
 family. The family penalty defaults to zero in `build_similarity`.
 
 `theme_penalty=` adds a smaller penalty to pairs from *different* categories
-that share a theme, such as a Hinduism religion question and a Ramayana
-literature question. Themes come from the optional `themes` section of the
-taxonomy ([`default_taxonomy.json`](../qtpp/default_taxonomy.json)); a question
-joins a theme through its alternate subcategory (`families`) or a whole-word
-match on its text (`keywords`). When `classify_missing` is on, the workspace
+that share a configured theme. By default, themes come from the optional
+`themes` section of [`default_taxonomy.json`](../qtpp/default_taxonomy.json),
+which currently contains no themes. Python callers can supply themes explicitly
+with `themes=`. A question joins a theme through its alternate subcategory
+(`families`) or a whole-word match on its text (`keywords`). When
+`classify_missing` is on, the workspace
 guesses families for questions with no alternate subcategory using
 `family_suggest.suggested_tags` (TF-IDF by default, no extra dependencies).
 
