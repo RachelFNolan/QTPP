@@ -48,7 +48,8 @@ python3 -m pip install -r requirements-export.txt
   and documentation conventions.
 
 Maintainer working notes: [implementation plan](./planning/PLAN.md) and
-[roadmap](./planning/ROADMAP.md).
+[roadmap](./planning/ROADMAP.md). Record app feedback in
+[testing notes](./planning/TESTING-NOTES.md).
 
 ## License
 
