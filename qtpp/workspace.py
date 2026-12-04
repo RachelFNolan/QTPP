@@ -3,11 +3,12 @@ from __future__ import annotations
 import base64
 import io
 import json
+import math
 import re
 import tempfile
 import threading
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -15,10 +16,14 @@ from typing import Any, Mapping, Sequence
 from . import cpsat_solver
 from .build_spec import PacketBuildSpec
 from .document import FieldSelection
+from .editorial_review import packet_reviews
 from .docx_export import export_packet_docx
-from .generation import GeneratedPackets, generate_packets
+from .generation import GeneratedPackets, GenerationReport, generate_packets
 from .json_export import packet_filename, packet_stem, packet_to_dict
-from .model import Bonus, Packet, QuestionPlacement, QuestionSet, Tossup
+from .model import (
+    Bonus, BonusPart, Difficulty, Packet, QuestionMetadata, QuestionPlacement,
+    QuestionSet, QuestionSetMetadata, Topic, Tossup,
+)
 from .pdf_export import export_packet_pdf
 from .baseline_stats import (
     DEFAULT_SAMPLES,
@@ -38,7 +43,7 @@ from .judged_scorer import (
 from .weight_sweep import DEFAULT_FACTORS, sweep_weights, tune_weights
 from .label_store import DEFAULT_LABELS, append_label, label_summary, load_labels, pair_key
 from .review_marks import active_marks, append_mark, load_marks
-from .scoring import PacketLayout, SoftWeights, score_layouts
+from .scoring import PacketLayout, SoftScore, SoftWeights, score_layouts
 from .family_suggest import suggested_tags
 from .similarity import SimilarityWeights, build_similarity, question_text
 from .solving import InfeasibleError, PoolIndex, validate_layouts
@@ -101,6 +106,7 @@ class _Run:
     base_scorer: Any = None
     cross_scores: dict[str, dict[str, float]] = field(default_factory=dict)
     normalized: dict[str, Any] = field(default_factory=dict)
+    judgments: Judgments = field(default_factory=Judgments)
 
 
 class Workspace:
@@ -129,6 +135,7 @@ class Workspace:
         self._selected_run = 0
         self._draft: QuestionSet | None = None
         self._review_errors: tuple[str, ...] = ()
+        self._portable_marks: dict[str, dict[str, Any]] = {}
 
     def options(self) -> dict[str, Any]:
         return {
@@ -256,6 +263,7 @@ class Workspace:
             self._selected_run = 0
             self._draft = None
             self._review_errors = ()
+            self._portable_marks = {}
             return self.pool_summary()
 
     def pool_summary(self) -> dict[str, Any]:
@@ -378,7 +386,14 @@ class Workspace:
             judgments = load_judgments(self._labels_path, _questions_by_id(pool))
             separate = bool(request.get("separate_flagged", False))
             self._generate(
-                {**self._last_request, "use_judgments": True, "separate_flagged": separate}
+                {
+                    **self._last_request,
+                    "use_judgments": True,
+                    "separate_flagged": separate,
+                    "preferred_pairs": request.get(
+                        "preferred_pairs", self._last_request.get("preferred_pairs", [])
+                    ),
+                }
             )
             payload = self._select_run(min(selected_before, len(self._runs) - 1))
             payload["rerun"] = {
@@ -441,6 +456,25 @@ class Workspace:
             if use_judgments
             else Judgments()
         )
+        preferred_raw = request.get("preferred_pairs", [])
+        if not isinstance(preferred_raw, list):
+            raise WorkspaceError("preferred_pairs must be an array.")
+        known = _questions_by_id(pool)
+        preferred: set[tuple[str, str]] = set()
+        for pair in preferred_raw:
+            if (
+                not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(item, str) and item in known for item in pair)
+                or pair[0] == pair[1]
+            ):
+                raise WorkspaceError("Each preferred pair must contain two different pool questions.")
+            preferred.add(tuple(sorted(pair)))
+        approved = Judgments(frozenset(preferred))
+        combined = Judgments(
+            judgments.similar | approved.similar,
+            judgments.different - approved.similar,
+            judgments.borderline,
+        )
         base_scorers = {
             similarity_id: build_similarity(
                 pool, SIMILARITY_OPTIONS[similarity_id], **topic_options
@@ -450,12 +484,14 @@ class Workspace:
         # Scores and baselines always use the soft floor so penalties stay comparable;
         # separation only changes what the solvers optimize.
         scorers = {
-            key: JudgedPairScorer(scorer, judgments, SOFT_FLOOR)
+            key: JudgedPairScorer(scorer, combined, SOFT_FLOOR)
             for key, scorer in base_scorers.items()
         }
         solving_scorers = (
             {
-                key: JudgedPairScorer(scorer, judgments, HARD_FLOOR)
+                key: JudgedPairScorer(
+                    JudgedPairScorer(scorer, judgments, HARD_FLOOR), approved, SOFT_FLOOR
+                )
                 for key, scorer in base_scorers.items()
             }
             if separate
@@ -465,6 +501,8 @@ class Workspace:
             for similarity_id in similarity_ids:
                 pair_scorer = scorers[similarity_id]
                 options: dict[str, Any] = {}
+                if preferred:
+                    options["preferred_pairs"] = sorted(preferred)
                 if separate and solver_id == "cpsat":
                     options["separate"] = sorted(judgments.similar)
                 try:
@@ -487,6 +525,7 @@ class Workspace:
                         weights,
                         similarity_id,
                         base_scorers[similarity_id],
+                        judgments=combined,
                     )
                 )
         category_of = PoolIndex.from_pool(pool).category_of
@@ -523,6 +562,7 @@ class Workspace:
             "separate": separate,
             "similar": len(judgments.similar),
             "different": len(judgments.different),
+            "approved_preferences": len(preferred),
         }
         self._template = template
         self._runs = runs
@@ -675,6 +715,106 @@ class Workspace:
             self._review_errors = errors
             return self._workspace_payload(leftovers=leftovers)
 
+    def suggest_swaps(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Preview valid swaps for a pair without changing the draft."""
+        with self._lock:
+            pool = self._require_pool()
+            run = self._require_run()
+            if self._draft is None:
+                raise WorkspaceError("Generate a draft before requesting a suggestion.")
+            layouts = _layouts_from_question_set(self._draft)
+            index = PoolIndex.from_pool(pool)
+            errors, _ = validate_layouts(index, run.spec, layouts)
+            if errors:
+                raise WorkspaceError("Fix hard-rule violations before requesting swaps.")
+            first, second = request.get("first_id"), request.get("second_id")
+            packet = next(
+                (n for n, layout in enumerate(layouts) if first in (*layout.tossups, *layout.bonuses)
+                 and second in (*layout.tossups, *layout.bonuses)), None,
+            )
+            if packet is None or first == second:
+                raise WorkspaceError("Choose two different questions in the same packet.")
+            preferred_raw = request.get("preferred_pairs", [])
+            if not isinstance(preferred_raw, list):
+                raise WorkspaceError("preferred_pairs must be an array.")
+            preferred: set[tuple[str, str]] = set()
+            for pair in preferred_raw:
+                if (not isinstance(pair, list) or len(pair) != 2
+                    or not all(isinstance(item, str) and item in index.selector_of for item in pair)
+                    or pair[0] == pair[1]):
+                    raise WorkspaceError("Each preferred pair must contain two different pool questions.")
+                preferred.add(tuple(sorted(pair)))
+            scorer = JudgedPairScorer(run.scorer, Judgments(frozenset(preferred)))
+            def preference_count(items: Sequence[PacketLayout]) -> int:
+                return Judgments(frozenset(preferred)).flagged_together(
+                    [set((*item.tossups, *item.bonuses)) for item in items]
+                )
+            before = score_layouts(layouts, index.category_of, scorer, run.weights).total + preference_count(layouts)
+            kind = request.get("kind")
+            candidates = []
+            seen = set()
+            for moving in (first, second):
+                selector = index.selector_of[moving]
+                sequence_name = "tossups" if selector.question_type == "tossup" else "bonuses"
+                for destination, layout in enumerate(layouts):
+                    if destination == packet and kind not in ("arrangement", "pairing"):
+                        continue
+                    for replacement in getattr(layout, sequence_name):
+                        if replacement in (first, second):
+                            continue
+                        if destination != packet and index.selector_of[replacement] != selector:
+                            continue
+                        key = (moving, replacement)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        copies = [
+                            {"tossups": list(item.tossups), "bonuses": list(item.bonuses)}
+                            for item in layouts
+                        ]
+                        source_items = copies[packet][sequence_name]
+                        target_items = copies[destination][sequence_name]
+                        a, b = source_items.index(moving), target_items.index(replacement)
+                        source_items[a], target_items[b] = target_items[b], source_items[a]
+                        proposed = [
+                            PacketLayout(tuple(item["tossups"]), tuple(item["bonuses"]))
+                            for item in copies
+                        ]
+                        if validate_layouts(index, run.spec, proposed)[0]:
+                            continue
+                        if destination == packet:
+                            position_first = next((i for i, q in enumerate(getattr(proposed[packet], sequence_name)) if q == first), None)
+                            position_second = next((i for i, q in enumerate(getattr(proposed[packet], sequence_name)) if q == second), None)
+                            if kind == "arrangement" and position_first is not None and position_second is not None and abs(position_first - position_second) == 1:
+                                continue
+                            if kind == "pairing" and any(a == first and b == second or a == second and b == first for a, b in zip(proposed[packet].tossups, proposed[packet].bonuses)):
+                                continue
+                        elif any(first in (*item.tossups, *item.bonuses) and second in (*item.tossups, *item.bonuses) for item in proposed):
+                            continue
+                        after = score_layouts(proposed, index.category_of, scorer, run.weights).total + preference_count(proposed)
+                        candidates.append({
+                            "moving": moving, "replacement": replacement,
+                            "from_packet": packet + 1, "to_packet": destination + 1,
+                            "score_change": round(after - before, 3), "layouts": copies,
+                        })
+            candidates.sort(key=lambda item: item["score_change"])
+            selected = candidates[:3]
+            questions = _questions_by_id(pool)
+            before_reviews = packet_reviews(index, run.spec, layouts, questions, run.base_scorer or run.scorer)
+            for candidate in selected:
+                proposed = [
+                    PacketLayout(tuple(item["tossups"]), tuple(item["bonuses"]))
+                    for item in candidate["layouts"]
+                ]
+                after_reviews = packet_reviews(index, run.spec, proposed, questions, run.base_scorer or run.scorer)
+                affected = sorted({candidate["from_packet"] - 1, candidate["to_packet"] - 1})
+                candidate["impact"] = []
+                for number in affected:
+                    old = {item["id"] for item in before_reviews[number]["suggestions"]}
+                    new = [item for item in after_reviews[number]["suggestions"] if item["id"] not in old]
+                    candidate["impact"].append({"packet": number + 1, "new_suggestions": new})
+            return {"suggestions": selected}
+
     def audit(self, request: str = "") -> dict[str, Any]:
         with self._lock:
             pool = self._require_pool()
@@ -713,9 +853,11 @@ class Workspace:
 
     def _marks_payload(self, pool: QuestionSet) -> list[dict[str, Any]]:
         known = _questions_by_id(pool)
+        records = {mark["mark_id"]: mark for mark in active_marks(self._marks_path, pool.metadata.name)}
+        records.update(self._portable_marks)
         return [
             mark
-            for mark in active_marks(self._marks_path, pool.metadata.name)
+            for mark in records.values()
             if mark["question_id"] in known and (not mark.get("other_id") or mark["other_id"] in known)
         ]
 
@@ -731,7 +873,7 @@ class Workspace:
             mark_id = request.get("mark_id")
             existing = None
             if mark_id is not None:
-                existing = load_marks(self._marks_path).get(mark_id)
+                existing = self._portable_marks.get(mark_id) or load_marks(self._marks_path).get(mark_id)
                 if existing is None or existing.get("pool", "") != pool.metadata.name:
                     raise WorkspaceError("That mark was not found for this pool.")
             base = existing or {}
@@ -761,6 +903,7 @@ class Workspace:
                 )
             except ValueError as error:
                 raise WorkspaceError(str(error)) from error
+            self._portable_marks.pop(record["mark_id"], None)
             label = request.get("also_label")
             if label is not None:
                 if other_id is None:
@@ -912,6 +1055,185 @@ class Workspace:
                 raise WorkspaceError(str(error)) from error
             return {"label": record["label"], "summary": label_summary(load_labels(self._labels_path).values())}
 
+    def project(self) -> dict[str, Any]:
+        """Return a portable snapshot without relying on external label files."""
+        with self._lock:
+            pool = self._require_pool()
+            return {
+                "version": 1,
+                "pool": asdict(pool),
+                "template": template_to_dict(self._template) if self._template else None,
+                "request": self._last_request,
+                "baseline": self._baseline,
+                "judgment_info": self._judgment_info,
+                "selected_run": self._selected_run,
+                "marks": self._marks_payload(pool),
+                "draft_packets": [asdict(packet) for packet in self._draft.packets] if self._draft else None,
+                "runs": [
+                    {
+                        "packets": [asdict(packet) for packet in run.generated.question_set.packets],
+                        "report": asdict(run.generated.report),
+                        "similarity_id": run.similarity_id,
+                        "weights": asdict(run.weights),
+                        "cross_scores": run.cross_scores,
+                        "normalized": run.normalized,
+                        "judgments": {
+                            "similar": sorted(run.judgments.similar),
+                            "different": sorted(run.judgments.different),
+                            "borderline": run.judgments.borderline,
+                        },
+                    }
+                    for run in self._runs
+                ],
+            }
+
+    def restore_project(self, data: Any) -> dict[str, Any]:
+        """Validate a project in a temporary workspace before replacing live state."""
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise WorkspaceError("Unsupported or invalid project version.")
+        try:
+            json.dumps(data, allow_nan=False)
+            pool = _project_pool(data["pool"])
+            staged = Workspace(self.templates_dir, self.demo_csv, self._labels_path, self._marks_path)
+            staged._set_pool(pool)
+            marks = data.get("marks", [])
+            if not isinstance(marks, list):
+                raise ValueError("marks must be an array")
+            known_questions = _questions_by_id(pool)
+            for mark in marks:
+                if (
+                    not isinstance(mark, dict)
+                    or not isinstance(mark.get("mark_id"), str)
+                    or not mark["mark_id"]
+                    or mark.get("question_id") not in known_questions
+                    or (mark.get("other_id") is not None and mark["other_id"] not in known_questions)
+                    or mark.get("status") not in ("open", "resolved")
+                    or not isinstance(mark.get("note"), str)
+                    or len(mark["note"]) > 500
+                    or mark.get("pool") != pool.metadata.name
+                ):
+                    raise ValueError("invalid review mark")
+                if mark["mark_id"] in staged._portable_marks:
+                    raise ValueError("duplicate review mark")
+                staged._portable_marks[mark["mark_id"]] = dict(mark)
+            raw_runs = data["runs"]
+            if not isinstance(raw_runs, list):
+                raise ValueError("runs must be an array")
+            if raw_runs:
+                template = template_from_dict(data["template"])
+                request = data["request"]
+                if not isinstance(request, dict):
+                    raise ValueError("build request must be an object")
+                spec = template.create_spec(_positive_integer(request.get("packet_count"), "packet_count"))
+                topic_options = _topic_options(request.get("topic_penalties"))
+                if topic_options.pop("classify_missing"):
+                    topic_options["suggested_families"] = suggested_tags(pool)
+                known = _questions_by_id(pool)
+                for raw in raw_runs:
+                    similarity_id = raw["similarity_id"]
+                    base = build_similarity(pool, SIMILARITY_OPTIONS[similarity_id], **topic_options)
+                    raw_judgments = raw["judgments"]
+
+                    def pairs(key: str) -> frozenset[tuple[str, str]]:
+                        result = set()
+                        for pair in raw_judgments[key]:
+                            if not isinstance(pair, list) or len(pair) != 2 or pair[0] not in known or pair[1] not in known or pair[0] == pair[1]:
+                                raise ValueError("invalid saved judgment pair")
+                            result.add(tuple(sorted(pair)))
+                        return frozenset(result)
+
+                    judgments = Judgments(pairs("similar"), pairs("different"), raw_judgments["borderline"])
+                    report_data = raw["report"]
+                    _integer(report_data["seed"], "seed")
+                    if (
+                        report_data["solver"] not in ("python-baseline", "cp-sat")
+                        or _positive_integer(report_data["packet_count"], "packet_count") != spec.packet_count
+                        or not _project_number(report_data["seconds"])
+                        or not all(_project_number(value) for value in report_data["score"].values())
+                    ):
+                        raise ValueError("invalid generation report")
+                    normalized = raw["normalized"]
+                    if (
+                        not isinstance(normalized, dict)
+                        or not _project_number(normalized.get("referee"))
+                        or not isinstance(normalized.get("improvement"), dict)
+                        or not all(_project_number(value) for value in normalized["improvement"].values())
+                        or not isinstance(raw["cross_scores"], dict)
+                        or any(
+                            not isinstance(scores, dict)
+                            or not all(_project_number(scores.get(key)) for key in ("total", "adjacent_category", "same_packet", "nearby"))
+                            for scores in raw["cross_scores"].values()
+                        )
+                    ):
+                        raise ValueError("invalid saved comparison scores")
+                    report = GenerationReport(
+                        solver=report_data["solver"], seed=report_data["seed"],
+                        packet_count=report_data["packet_count"],
+                        score=SoftScore(**report_data["score"]),
+                        leftover_ids=tuple(report_data["leftover_ids"]),
+                        seconds=report_data["seconds"],
+                    )
+                    generated = GeneratedPackets(
+                        replace(pool, packets=_project_packets(raw["packets"])), report,
+                    )
+                    if len(generated.question_set.packets) != spec.packet_count:
+                        raise ValueError("saved run has the wrong packet count")
+                    errors, _ = validate_layouts(PoolIndex.from_pool(pool), spec, _layouts_from_question_set(generated.question_set))
+                    if errors:
+                        raise ValueError("saved generated run violates its rules: " + "; ".join(errors))
+                    staged._runs.append(_Run(
+                        generated, spec, JudgedPairScorer(base, judgments), SoftWeights(**raw["weights"]),
+                        similarity_id, base, raw["cross_scores"], raw["normalized"], judgments,
+                    ))
+                selected = _integer(data["selected_run"], "selected_run")
+                if not 0 <= selected < len(staged._runs):
+                    raise ValueError("selected run does not exist")
+                scorer_ids = {run.similarity_id for run in staged._runs}
+                if (
+                    not isinstance(data["baseline"], dict)
+                    or set(data["baseline"]) != scorer_ids
+                    or any(
+                        not isinstance(stats, dict)
+                        or not all(_project_number(stats.get(key)) for key in ("mean", "stdev", "samples"))
+                        for stats in data["baseline"].values()
+                    )
+                    or any(
+                        set(run.cross_scores) != scorer_ids
+                        or set(run.normalized["improvement"]) != scorer_ids
+                        for run in staged._runs
+                    )
+                ):
+                    raise ValueError("saved comparison baselines do not match the runs")
+                staged._template = template
+                staged._last_request = request
+                staged._baseline = data["baseline"]
+                staged._judgment_info = data["judgment_info"]
+                staged._selected_run = selected
+                staged._draft = replace(pool, packets=_project_packets(data["draft_packets"]))
+                if len(staged._draft.packets) != spec.packet_count:
+                    raise ValueError("saved draft has the wrong packet count")
+                staged._review_errors, _ = validate_layouts(PoolIndex.from_pool(pool), spec, _layouts_from_question_set(staged._draft))
+            elif data.get("draft_packets") is not None:
+                raise ValueError("draft has no generated run")
+            result = {
+                "pool": staged.pool_summary(),
+                "payload": staged._workspace_payload() if staged._runs else None,
+            }
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:
+            raise WorkspaceError(f"Invalid project: {error}") from error
+        with self._lock:
+            self._pool = staged._pool
+            self._template = staged._template
+            self._runs = staged._runs
+            self._baseline = staged._baseline
+            self._last_request = staged._last_request
+            self._judgment_info = staged._judgment_info
+            self._selected_run = staged._selected_run
+            self._draft = staged._draft
+            self._review_errors = staged._review_errors
+            self._portable_marks = staged._portable_marks
+            return result
+
     def _workspace_payload(self, leftovers: Sequence[str] | None = None) -> dict[str, Any]:
         pool = self._require_pool()
         draft = self._draft
@@ -970,6 +1292,11 @@ class Workspace:
                     for question in pool.tossups
                 ]
                 + [_question_dict(question, "bonus") for question in pool.bonuses],
+                "packet_reviews": packet_reviews(
+                    PoolIndex.from_pool(pool), run.spec, layouts,
+                    _questions_by_id(pool), run.base_scorer or run.scorer,
+                ),
+                "distribution_patterns": template_to_dict(self._template)["allowed_patterns"] if self._template else [],
                 "report": {
                     "solver": run.generated.report.solver,
                     "seed": run.generated.report.seed,
@@ -977,6 +1304,13 @@ class Workspace:
                     "score": _score_dict(score),
                     "leftover_ids": list(leftover_ids),
                     "hard_errors": list(errors),
+                    "approved_pairs_together": [
+                        list(pair)
+                        for pair in (self._last_request or {}).get("preferred_pairs", [])
+                        if any(pair[0] in (*layout.tossups, *layout.bonuses)
+                               and pair[1] in (*layout.tossups, *layout.bonuses)
+                               for layout in layouts)
+                    ],
                 },
             },
         }
@@ -990,6 +1324,56 @@ class Workspace:
         if not self._runs:
             raise WorkspaceError("Generate packets before continuing.")
         return self._runs[self._selected_run]
+
+
+def _project_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _project_packets(records: Any) -> tuple[Packet, ...]:
+    if not isinstance(records, list):
+        raise ValueError("packets must be an array")
+    return tuple(
+        Packet(
+            id=record["id"], name=record["name"], number=record["number"],
+            tossups=tuple(QuestionPlacement(**item) for item in record["tossups"]),
+            bonuses=tuple(QuestionPlacement(**item) for item in record["bonuses"]),
+        )
+        for record in records
+    )
+
+
+def _project_pool(data: Any) -> QuestionSet:
+    def difficulty(value: Any) -> Difficulty | None:
+        return Difficulty(**value) if value is not None else None
+
+    def metadata(value: Any) -> QuestionMetadata:
+        return QuestionMetadata(
+            id=value["id"], topic=Topic(**value["topic"]),
+            difficulty=difficulty(value["difficulty"]), author=value["author"],
+        )
+
+    raw_set = data["metadata"]
+    set_metadata = QuestionSetMetadata(
+        id=raw_set["id"], name=raw_set["name"], year=raw_set["year"],
+        standard=raw_set["standard"], difficulty=difficulty(raw_set["difficulty"]),
+    )
+    tossups = tuple(
+        Tossup(
+            metadata=metadata(row["metadata"]), question=row["question"], answer=row["answer"],
+            question_sanitized=row["question_sanitized"], answer_sanitized=row["answer_sanitized"],
+        )
+        for row in data["tossups"]
+    )
+    bonuses = tuple(
+        Bonus(
+            metadata=metadata(row["metadata"]), leadin=row["leadin"],
+            parts=tuple(BonusPart(**part) for part in row["parts"]),
+            leadin_sanitized=row["leadin_sanitized"],
+        )
+        for row in data["bonuses"]
+    )
+    return QuestionSet(set_metadata, tossups, bonuses, _project_packets(data["packets"]))
 
 
 def _positive_integer(value: Any, label: str) -> int:

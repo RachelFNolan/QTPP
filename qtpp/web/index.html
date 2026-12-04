@@ -28,7 +28,10 @@
         <div id="summary-body" aria-live="polite"></div>
       </details>
       <div class="sidebar-footer">
-        <p>Question pools and drafts stay in this local session.</p>
+        <p>Projects are saved in this browser on this computer.</p>
+        <button type="button" class="button secondary small" id="save-project">Download project</button>
+        <label class="button secondary small file-button" for="open-project">Open project</label>
+        <input id="open-project" type="file" accept=".json,application/json">
         <a href="/README.md" target="_blank" rel="noreferrer">Project guide ↗</a>
       </div>
     </aside>
@@ -65,7 +68,7 @@
           <article class="card info-card">
             <div class="card-icon">i</div>
             <h3>Local by design</h3>
-            <p>The workspace binds to this computer only. CSV contents are held in memory for this session and are not uploaded to a service.</p>
+            <p>The workspace binds to this computer only. Projects are saved in this browser and are not uploaded to a service. Downloaded project files contain question text and notes.</p>
             <div class="mini-rule"></div>
             <p class="small">The sample workflow uses the repository's 2025 ACF Winter pool.</p>
           </article>
@@ -202,9 +205,11 @@
       <section class="view" id="view-compare">
         <div class="empty-state" id="empty-compare" data-view-name="compare" hidden></div>
         <div class="section-heading">
-          <div><p class="eyebrow">GENERATION OPTIONS</p><h2>Compare build approaches</h2></div>
-          <button id="run-build" class="button primary">Run selected builds</button>
+          <div><p class="eyebrow">CREATE A DRAFT</p><h2>Generate packets</h2><p>Start with one draft, or use advanced options to compare alternatives.</p></div>
+          <button id="run-build" class="button primary">Generate draft</button>
         </div>
+        <details class="card">
+          <summary>Advanced build and comparison options</summary>
         <div class="compare-grid">
           <article class="card">
             <h3>Solvers</h3>
@@ -236,10 +241,12 @@
             <div class="field-row"><label for="baseline-samples">Random baseline samples <span class="tip" tabindex="0" role="note" aria-label="Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.">i<span class="tip-text">Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.</span></span></label><input id="baseline-samples" type="number" min="1" max="500" step="1" value="30" aria-describedby="baseline-help"><small id="baseline-help" class="small muted-text">Random valid layouts used to compute “% better than random”. More samples are steadier but slower.</small></div>
           </div>
         </article>
+        </details>
         <section id="comparison-explainer" class="card explainer-card" hidden></section>
         <p id="build-gate" class="gate-note" hidden></p>
         <div id="comparison-results" class="results-grid"></div>
-        <article id="sweep-card" class="card sweep-card" hidden>
+        <details id="sweep-card" class="card sweep-card" hidden>
+          <summary>Advanced weight analysis</summary>
           <h3>Weight sensitivity</h3>
           <p class="small muted-text">Re-runs the Python baseline for the selected build with each soft-score weight scaled up and down, one at a time, with the same seed. It shows which weights actually change the packets and how big each term is. Results from the stochastic search vary a little, so treat small differences as noise.</p>
           <button type="button" id="run-sweep" class="button secondary" disabled>Analyze weight sensitivity</button>
@@ -253,14 +260,14 @@
           </div>
           <button type="button" id="run-tune" class="button secondary" disabled>Find best weights</button>
           <div id="tune-results" aria-live="polite"></div>
-        </article>
+        </details>
         <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="configure">← Back: Configure</button><span class="page-nav-hint"></span><button type="button" class="button primary" data-go="review" data-requires="build">Next: Review →</button></nav>
       </section>
 
       <section class="view" id="view-review">
         <div class="empty-state" id="empty-review" data-view-name="review" hidden></div>
         <div class="section-heading">
-          <div><p class="eyebrow">DRAFT PACKETS</p><h2>Review and arrange</h2></div>
+          <div><p class="eyebrow">DRAFT PACKETS</p><h2>Review and arrange</h2><p>Check distribution, record concerns, then resolve them.</p></div>
           <button id="apply-review" class="button primary">Recalculate and validate</button>
         </div>
         <div id="review-summary"></div>

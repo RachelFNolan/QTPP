@@ -5,6 +5,24 @@ and are not user-facing commitments or a release schedule.
 
 Working notes on what to build next and what might be worth cutting. Items are judgments from building and testing the app so far, not commitments. Each entry says why it matters.
 
+## Recently shipped
+
+- **Browser session recovery and portable project files.** The workspace
+  autosaves pool, draft, settings, review notes and placement edits in browser
+  storage, and **Download project** / **Open project** move the full workspace
+  through a JSON file.
+- **Distribution and concern review.** Review now shows packet-level
+  distribution checks and suggested repeated subcategories, alternate
+  subcategories, themes and matching tossup-bonus categories. Reviewers can
+  confirm, dismiss or resolve concerns, attach notes and preview valid swaps.
+- **Soft pair preferences.** Confirmed linked concerns can be approved as soft
+  preferences for later drafts and suggested fixes. The app reports approved
+  pairs that remain together, but preferences are not hard constraints.
+- **Consecutive bonus penalties.** Adjacent-category scoring now covers both
+  tossup and bonus sequences.
+- **Formatted question text in Audit.** The pair view renders supported
+  bold, italic and underline markup instead of showing plain question text.
+
 ## Features to add
 
 ### Higher value
@@ -14,20 +32,12 @@ Working notes on what to build next and what might be worth cutting. Items are j
 - **Normalize the soft-score terms.** Divide each term by its random-baseline mean so a weight reads as relative importance. Today adjacent-category counts whole pairs and the similarity terms sum fractions, so equal weights are not equal influence.
 - **Solver parity for the soft terms.** CP-SAT only optimizes the same-packet term, and it only weighs same-type pairs unless hard separation is on. Either model the nearby and cross-type terms or label clearly in the UI which terms each solver optimizes.
 - **Long-running jobs with progress and cancel.** Tuning, re-runs and large builds currently run inside one request. A background job with a real progress count and a cancel button would make them safe to run on large pools.
-- **Save and load a session.** The workspace is in memory, so a restart loses the build, the baseline and any review edits. Saving the build settings, chosen run and edited layouts to a file would remove that risk.
 - **Refresh scores after review edits.** After moving questions, only the selected draft's penalty is recalculated. The cross-scorer scores, "% better than random" and referee stay stale until builds are re-run. Recompute them for the edited layout.
 
 ### Review and audit
 
-- **Surface potential conflicts in Review.** Highlight likely-similar question
-  pairs within each packet on the Review and arrange page, so reviewers can
-  spot and address them while editing instead of needing to find them in Audit.
-  Reviewer-made marks and notes (⚑) have shipped; automatic highlighting of
-  likely-similar pairs in Review has not.
 - **Undo and redo in Review**, and drag-and-drop to reorder or move questions, in place of the up, down and move controls.
 - **Show more than the top 20 conflicts**, with filters by packet, category, label status and type pair, and a "label next unlabeled pair" flow to build the cache faster.
-- **Format question text in Audit** (the new pair view already does; the composition tables show plain IDs).
-- **Penalize consecutive bonuses in the same category.** Only tossups have an adjacency rule today.
 - **Explain hard-rule failures** with a suggested fix, for example which quota to loosen when a pool is infeasible or a hard separation can't be met.
 - **Flag or block a "too similar" pair at export** if it is still in one packet, as an option.
 - **Add an optional author-grouping hard rule.** Let users who need it keep
@@ -68,6 +78,7 @@ These are candidates, not recommendations to delete everything. Each has a cost 
 ## Suggested order
 
 1. Score published packets and add a stale-server warning (small, immediate value).
-2. Refresh scores after review edits and normalize the soft-score terms.
-3. Packet-preference labels, then re-run weight tuning against them.
-4. Decide the removals above using real-pool results rather than the demo pool.
+2. Normalize the soft-score terms and refresh all comparison scores after review edits.
+3. Add packet-vs-packet preference labels, then re-run weight tuning against them.
+4. Add solver parity for the remaining soft terms.
+5. Decide the removals above using real-pool results rather than the demo pool.

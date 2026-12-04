@@ -20,20 +20,22 @@ const state = {
   marks: [],
   markEditor: null,
   locations: {},
+  concerns: {},
+  swapPreview: null,
 };
 
 const titles = {
   import: "Import a question pool",
   configure: "Configure packet rules",
-  compare: "Compare build approaches",
+  compare: "Generate packets",
   review: "Review and arrange packets",
   audit: "Investigate packet composition",
   export: "Export packet files",
 };
 const demoStages = [
   ["configure", "Choose a ready-to-use template and packet count."],
-  ["compare", "Select a solver and similarity scorer, then run one or more builds."],
-  ["review", "Inspect a result, move or reorder questions, and recalculate validation."],
+  ["compare", "Generate a draft. Advanced options allow you to compare alternatives."],
+  ["review", "Check distribution and record concerns before making changes."],
   ["audit", "Ask a composition question and review the evidence and likely conflicts."],
   ["export", "Download the reviewed packet files."],
 ];
@@ -153,8 +155,8 @@ function quotaRow(quota = {}) {
   return `<div class="quota-row">
     <input class="quota-category" list="category-options" value="${escapeHtml(selector.category || "")}" placeholder="Category" aria-label="Category">
     <input class="quota-subcategory" list="subcategory-options" value="${escapeHtml(selector.subcategory || "")}" placeholder="Subcategory (optional)" aria-label="Subcategory">
-    <input class="quota-min" type="number" min="0" value="${Number(quota.minimum || 0)}" aria-label="Minimum">
-    <input class="quota-max" type="number" min="0" value="${quota.maximum == null ? "" : Number(quota.maximum)}" placeholder="Max" aria-label="Maximum">
+    <input class="quota-min" type="number" min="0" value="${escapeHtml(quota.minimum ?? 0)}" aria-label="Minimum">
+    <input class="quota-max" type="number" min="0" value="${escapeHtml(quota.maximum ?? "")}" placeholder="Max" aria-label="Maximum">
     <button type="button" class="remove-row" aria-label="Remove quota">×</button>
   </div>`;
 }
@@ -542,6 +544,7 @@ function updateRunState(payload) {
   byId("sweep-results").innerHTML = "";
   byId("tune-results").innerHTML = "";
   state.payload = payload;
+  state.swapPreview = null;
   state.dirty = false;
   state.layouts = payload.draft.packets.map((packet) => ({
     tossups: [...packet.tossups],
@@ -549,6 +552,7 @@ function updateRunState(payload) {
   }));
   renderComparison();
   renderReview();
+  scheduleAutosave();
 }
 
 function comparisonScore(run, yardstick) {
@@ -651,10 +655,15 @@ function reviewMessage() {
   if (report.hard_errors.length) {
     return `<div class="review-banner error"><strong>Hard-rule violations: ${report.hard_errors.length}</strong><ul>${report.hard_errors.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul></div>`;
   }
+  const preferences = report.approved_pairs_together || [];
+  const preferenceNotice = preferences.length
+    ? `<div class="review-banner warn"><strong>${preferences.length} approved pair preference${preferences.length === 1 ? "" : "s"} still together.</strong> These are preferences, not hard rules.
+      <ul>${preferences.map((pair) => `<li>${escapeHtml(locationLabel(pair[0]))} ↔ ${escapeHtml(locationLabel(pair[1]))}</li>`).join("")}</ul></div>`
+    : "";
   if (report.leftover_ids.length) {
-    return `<div class="review-banner warn"><strong>Valid draft with ${report.leftover_ids.length} unassigned pool questions.</strong> Leftovers remain available outside the packets.</div>`;
+    return preferenceNotice + `<div class="review-banner warn"><strong>Valid draft with ${report.leftover_ids.length} unassigned pool questions.</strong> Leftovers remain available outside the packets.</div>`;
   }
-  return `<div class="review-banner good"><strong>All hard rules currently pass.</strong> Soft-score penalty: ${Number(report.score.total).toFixed(2)}.</div>`;
+  return preferenceNotice + `<div class="review-banner good"><strong>All hard rules currently pass.</strong></div>`;
 }
 
 function renderReview() {
@@ -667,7 +676,7 @@ function renderReview() {
     return;
   }
   state.locations = questionLocations();
-  summary.innerHTML = reviewMessage() + renderMarksSummary();
+  summary.innerHTML = reviewMessage() + renderMarksSummary() + renderConcernsOverview();
   if (state.dirty) {
     summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Unsaved placement edits.</strong> Recalculate and validate before audit or export.</div>`);
   }
@@ -676,6 +685,7 @@ function renderReview() {
   if (state.reviewPacket >= packets.length) state.reviewPacket = 0;
   const packetIndex = state.reviewPacket;
   const packet = packets[packetIndex];
+  const review = state.payload.draft.packet_reviews[packetIndex];
   host.innerHTML = `
     <label class="packet-picker">Packet
       <select id="review-packet" data-review-packet aria-label="Packet to review">
@@ -685,6 +695,8 @@ function renderReview() {
         }).join("")}
       </select>
     </label>
+    ${renderDistribution(review)}
+    ${renderConcerns(packetIndex, review, questions)}
     <article class="packet-card">
       <header class="packet-header">
         <strong>${escapeHtml(packet.name)}</strong>
@@ -694,6 +706,94 @@ function renderReview() {
         ${renderPacketRows(state.layouts[packetIndex], packetIndex, questions)}
       </div>
     </article>`;
+}
+
+function renderConcernsOverview() {
+  const items = Object.values(state.concerns);
+  if (!items.length) return "";
+  const packets = state.payload.draft.packets;
+  return `<div class="review-banner"><strong>Recorded concerns across packets: ${items.length}</strong><ul>
+    ${items.map((item) => `<li><button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
+      · ${escapeHtml(item.status)}${item.note ? ` — ${escapeHtml(item.note)}` : ` — ${escapeHtml(item.reason || "Concern")}`}</li>`).join("")}</ul></div>`;
+}
+
+function renderDistribution(review) {
+  const quotas = review.quotas.map((quota) => {
+    const target = quota.maximum == null ? `at least ${quota.minimum}`
+      : quota.minimum === quota.maximum ? `exactly ${quota.minimum}`
+      : `${quota.minimum}–${quota.maximum}`;
+    return `<li>${escapeHtml(quota.type)} · ${escapeHtml(quota.category)}${quota.subcategory ? ` / ${escapeHtml(quota.subcategory)}` : ""}: ${quota.actual} (required ${target})</li>`;
+  }).join("");
+  const composition = review.composition.map((row) =>
+    `<li>${escapeHtml(row.category)} / ${escapeHtml(row.subcategory)}: ${row.tossups} tossups, ${row.bonuses} bonuses</li>`).join("");
+  const patterns = state.payload.draft.distribution_patterns.map((rule) =>
+    `<li>${escapeHtml(isSimpleRule(rule) ? ruleSentence(rule) : describeOtherRule(rule))}</li>`).join("");
+  return `<article class="card"><h3>1. Check distribution</h3>
+    <p>${review.tossups.actual} / ${review.tossups.required} tossups · ${review.bonuses.actual} / ${review.bonuses.required} bonuses</p>
+    ${state.dirty ? '<p class="review-banner warn">Placements have changed. Recalculate to update this check and the suggestions below.</p>' : ""}
+    ${review.errors.length ? `<ul>${review.errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : '<p>Packet-level hard rules pass.</p>'}
+    ${quotas ? `<details><summary>Category requirements and counts</summary><ul>${quotas}</ul></details>` : ""}
+    ${patterns ? `<details><summary>Additional distribution requirements</summary><ul>${patterns}</ul></details>` : ""}
+    ${composition ? `<details><summary>All category and subcategory counts</summary><ul>${composition}</ul></details>` : ""}
+    <p class="small muted-text">Set-wide rules and leftovers are reported above. Editorial suggestions below are not hard-rule violations.</p></article>`;
+}
+
+function renderConcerns(packetIndex, review, questions) {
+  const recorded = Object.values(state.concerns).filter((item) => item.packet === packetIndex);
+  const suggestions = review.suggestions.map((item) => ({
+    ...item, packet: packetIndex, status: "unreviewed", note: "", ...state.concerns[item.id],
+  }));
+  const suggestedIds = new Set(suggestions.map((item) => item.id));
+  const items = [...suggestions, ...recorded.filter((item) => !suggestedIds.has(item.id))];
+  const labels = { subcategory: "Subcategory", alternate: "Alternate subcategory", theme: "Possible theme", arrangement: "Category clustering", pairing: "Corresponding tossup and bonus", note: "Editor note" };
+  const rows = items.map((item) => {
+    const positions = (item.question_ids || []).map((id) =>
+      `${locationLabel(id)} · ${answerPreview(questions[id])}`).join(" ↔ ");
+    const stale = item.kind !== "note" && !suggestedIds.has(item.id);
+    return `<li class="concern-item" data-concern-id="${escapeHtml(item.id)}">
+      <strong>${escapeHtml(labels[item.kind] || "Concern")}</strong> · ${escapeHtml(item.status)}${stale ? " · no longer suggested in this packet" : ""}
+      <p>${escapeHtml(item.reason || "")}${positions ? `<br>${escapeHtml(positions)}` : ""}</p>
+      <label>Note <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
+      ${(item.question_ids || []).length === 2 && ["confirmed", "resolved"].includes(item.status) ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as a preference in future drafts and suggested fixes</label>` : ""}
+      <div class="actions">
+        <button type="button" class="button secondary small" data-concern-status="confirmed">Confirm</button>
+        <button type="button" class="button secondary small" data-concern-status="dismissed">Dismiss</button>
+        <button type="button" class="button secondary small" data-concern-status="resolved">Resolve</button>
+        <button type="button" class="button secondary small" data-concern-status="unreviewed">Reopen</button>
+        <button type="button" class="button secondary small" data-concern-save>Save note</button>
+        ${(item.question_ids || []).length === 2 ? `<button type="button" class="button secondary small" data-concern-suggest ${state.dirty ? "disabled" : ""}>Suggest a fix</button>` : ""}
+      </div></li>`;
+  }).join("");
+  const choices = [...state.layouts[packetIndex].tossups, ...state.layouts[packetIndex].bonuses]
+    .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(`${locationLabel(id)} · ${answerPreview(questions[id])}`)}</option>`).join("");
+  return `<article class="card"><h3>2. Record concerns</h3>
+    <p class="small muted-text">Suggestions are prompts, not confirmed conflicts. Record observations now and resolve them later.</p>
+    <ul class="concern-list">${rows || "<li>No suggestions yet. You can add a note below.</li>"}</ul>
+    <div class="field-grid two">
+      <label>First question (optional) <select id="concern-first"><option value="">Packet-level note</option>${choices}</select></label>
+      <label>Second question (optional) <select id="concern-second"><option value="">None</option>${choices}</select></label>
+    </div>
+    <label>Observation <input id="concern-new-note" maxlength="500" placeholder="What should be reviewed?"></label>
+    <button type="button" class="button secondary small" id="concern-add">Add observation</button>
+    ${renderSwapPreview(questions)}</article>`;
+}
+
+function renderSwapPreview(questions) {
+  if (!state.swapPreview) return "";
+  const { suggestions } = state.swapPreview;
+  return `<div class="review-banner"><strong>Suggested swaps</strong>
+    <p>These pass the current hard rules. Review both affected packets for new concerns; nothing changes until you apply a swap.</p>
+    ${suggestions.length ? `<ul>${suggestions.map((item, index) => `<li>
+      Swap ${escapeHtml(locationLabel(item.moving))} (${escapeHtml(answerPreview(questions[item.moving]))})
+      with ${escapeHtml(locationLabel(item.replacement))} (${escapeHtml(answerPreview(questions[item.replacement]))}).
+      ${item.impact.map((impact) => {
+        const name = state.payload.draft.packets[impact.packet - 1]?.name || `Packet ${impact.packet}`;
+        const recorded = Object.values(state.concerns).filter((concern) => concern.packet === impact.packet - 1 && ["confirmed", "unreviewed"].includes(concern.status));
+        return `<p><strong>${escapeHtml(name)}:</strong> ${recorded.length} recorded open concern(s); ${impact.new_suggestions.length} newly suggested concern(s).
+          ${recorded.slice(0, 3).map((concern) => `<br>Recorded: ${escapeHtml(concern.note || concern.reason || "Concern")}`).join("")}
+          ${impact.new_suggestions.slice(0, 3).map((concern) => `<br>New prompt: ${escapeHtml(concern.reason)}`).join("")}</p>`;
+      }).join("")}
+      <button type="button" class="button secondary small" data-apply-swap="${index}">Apply this swap</button></li>`).join("")}</ul>` : "<p>No valid swap was found for this pair.</p>"}</div>`;
 }
 
 // Escape everything, then restore only the <b>, <i> and <u> tags used in question text.
@@ -789,9 +889,9 @@ function openMarkCount(packetIndex) {
 
 async function refreshMarks() {
   try {
-    state.marks = (await api("/api/marks")).marks;
+    state.marks = (await api("/api/marks", {})).marks;
   } catch (error) {
-    state.marks = [];
+    setNotice(`Could not load review marks: ${error.message}`, "error");
     return;
   }
   if (state.view === "review") renderReview();
@@ -846,6 +946,7 @@ async function saveMark(editor, status) {
     state.marks = (await api("/api/mark", body)).marks;
     state.markEditor = null;
     renderReview();
+    scheduleAutosave();
   } catch (error) { setNotice(error.message, "error"); }
 }
 
@@ -883,6 +984,95 @@ function handleMarkClick(event) {
 }
 byId("packet-list").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", handleMarkClick);
+byId("review-summary").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-concern-packet]");
+  if (!button) return;
+  const packet = Number(button.dataset.concernPacket);
+  if (packet < 0 || packet >= state.layouts.length) return;
+  state.reviewPacket = packet;
+  renderReview();
+});
+byId("packet-list").addEventListener("click", (event) => {
+  const suggest = event.target.closest("[data-concern-suggest]");
+  if (suggest) {
+    const id = suggest.closest("[data-concern-id]").dataset.concernId;
+    const item = state.concerns[id] || state.payload.draft.packet_reviews[state.reviewPacket].suggestions.find((candidate) => candidate.id === id);
+    if (!item || state.dirty) return;
+    const before = JSON.stringify(state.layouts);
+    setBusy(suggest, true, "Finding swaps…");
+    api("/api/suggest-swaps", {
+      first_id: item.question_ids[0], second_id: item.question_ids[1], kind: item.kind,
+      preferred_pairs: Object.values(state.concerns).filter((entry) => entry.preference && entry.question_ids?.length === 2).map((entry) => entry.question_ids),
+    }).then((result) => {
+      if (before !== JSON.stringify(state.layouts)) throw new Error("Placements changed; request suggestions again.");
+      state.swapPreview = { ...result, before };
+      renderReview();
+    }).catch((error) => setNotice(error.message, "error"))
+      .finally(() => setBusy(suggest, false));
+    return;
+  }
+  const apply = event.target.closest("[data-apply-swap]");
+  if (apply) {
+    const preview = state.swapPreview;
+    const candidate = preview?.suggestions[Number(apply.dataset.applySwap)];
+    if (!candidate || preview.before !== JSON.stringify(state.layouts)) {
+      setNotice("Placements changed; request suggestions again.", "error");
+      return;
+    }
+    if (!window.confirm("Apply this swap and revalidate the draft? Review the affected packets for new concerns.")) return;
+    state.applyingSwap = true;
+    setBusy(apply, true, "Applying…");
+    api("/api/review", { packets: candidate.layouts }).then((payload) => {
+      updateRunState(payload);
+      setNotice("Swap applied and distribution revalidated. Recheck the affected packets.", "success");
+    }).catch((error) => setNotice(error.message, "error"))
+      .finally(() => { state.applyingSwap = false; setBusy(apply, false); });
+    return;
+  }
+  const button = event.target.closest("[data-concern-status], [data-concern-save]");
+  if (button) {
+    const row = button.closest("[data-concern-id]");
+    const id = row.dataset.concernId;
+    const review = state.payload.draft.packet_reviews[state.reviewPacket];
+    const item = state.concerns[id] || review.suggestions.find((candidate) => candidate.id === id);
+    if (!item) return;
+    const status = button.dataset.concernStatus || item.status || "unreviewed";
+    let preference = row.querySelector("[data-concern-preference]")?.checked || false;
+    if (status === "confirmed" && item.status !== "confirmed" && (item.question_ids || []).length === 2 && !preference) {
+      preference = window.confirm("Use this confirmed pair as a preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
+    }
+    if (status === "dismissed" || status === "unreviewed") preference = false;
+    state.concerns[id] = {
+      ...item, packet: state.reviewPacket,
+      status, preference,
+      note: row.querySelector(".concern-note").value,
+    };
+    renderReview();
+    return;
+  }
+  if (event.target.id !== "concern-add") return;
+  const note = byId("concern-new-note").value.trim();
+  const first = byId("concern-first").value;
+  const second = byId("concern-second").value;
+  if (!note) { setNotice("Enter an observation before adding it.", "error"); return; }
+  if (second && (!first || first === second)) { setNotice("Choose two different questions, or leave the second question blank.", "error"); return; }
+  const id = `note:${crypto.randomUUID()}`;
+  const preference = Boolean(second) && window.confirm("Use this confirmed pair as a preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
+  state.concerns[id] = { id, packet: state.reviewPacket, kind: "note", reason: "", note, question_ids: [first, second].filter(Boolean), status: "confirmed", preference };
+  renderReview();
+});
+byId("packet-list").addEventListener("input", (event) => {
+  const row = event.target.closest("[data-concern-id]");
+  if (!row || !event.target.matches(".concern-note, [data-concern-preference]")) return;
+  const id = row.dataset.concernId;
+  const item = state.concerns[id] || state.payload.draft.packet_reviews[state.reviewPacket].suggestions.find((candidate) => candidate.id === id);
+  if (!item) return;
+  state.concerns[id] = {
+    ...item, packet: state.reviewPacket, status: item.status || "unreviewed",
+    note: row.querySelector(".concern-note").value,
+    preference: row.querySelector("[data-concern-preference]")?.checked || false,
+  };
+});
 
 function renderConflictSide(question) {
   const heading = `${question.type === "tossup" ? "Tossup" : "Bonus"} ${question.number}`;
@@ -1093,6 +1283,7 @@ function renderMapping() {
 async function importWithMapping(event) {
   const button = event.currentTarget;
   const { content, filename, isJson, mapping } = mappingState;
+  if (state.pool && !window.confirm("Importing a new pool replaces the current workspace. Continue?")) return;
   setBusy(button, true, "Importing…");
   try {
     const pool = isJson
@@ -1101,6 +1292,12 @@ async function importWithMapping(event) {
     byId("mapping-panel").hidden = true;
     mappingState = null;
     poolLoaded(pool, filename);
+    state.payload = null;
+    state.layouts = null;
+    state.dirty = false;
+    state.marks = [];
+    state.concerns = {};
+    scheduleAutosave();
     const authors = pool.author_count ? ` Authors found for ${pool.author_count} questions.` : "";
     setNotice(`Imported ${pool.tossup_count} tossups and ${pool.bonus_count} bonuses.${authors}`, "success");
   } catch (error) { setNotice(error.message, "error"); }
@@ -1129,10 +1326,17 @@ byId("import-csv").addEventListener("click", async (event) => {
 
 byId("load-demo").addEventListener("click", async () => {
   const button = byId("load-demo");
+  if (state.pool && !window.confirm("Loading the sample replaces the current workspace. Continue?")) return;
   setBusy(button, true, "Loading sample…");
   try {
     const pool = await api("/api/demo", {});
     poolLoaded(pool, "Sample: 2025 ACF Winter");
+    state.payload = null;
+    state.layouts = null;
+    state.dirty = false;
+    state.marks = [];
+    state.concerns = {};
+    scheduleAutosave();
     state.demo = true;
     state.demoStage = 0;
     showView("configure");
@@ -1356,6 +1560,7 @@ byId("copy-tossup-quotas").addEventListener("click", () => {
 
 byId("run-build").addEventListener("click", async (event) => {
   const button = event.currentTarget;
+  if (state.payload && !window.confirm("Generating a new draft replaces the current draft. Continue?")) return;
   setBusy(button, true, "Generating…");
   let progressTimer;
   state.building = true;
@@ -1377,6 +1582,9 @@ byId("run-build").addEventListener("click", async (event) => {
         theme_penalty: Number(byId("penalty-theme").value),
         classify_missing: byId("classify-missing").checked,
       },
+      preferred_pairs: Object.values(state.concerns)
+        .filter((item) => item.preference && item.question_ids?.length === 2)
+        .map((item) => item.question_ids),
       soft_weights: {
         adjacent_category: Number(byId("weight-adjacent").value),
         same_packet: Number(byId("weight-packet").value),
@@ -1387,7 +1595,7 @@ byId("run-build").addEventListener("click", async (event) => {
     state.templateDirty = false;
     state.yardstick = null;
     updateRunState(result);
-    showView("compare");
+    showView(result.runs.length === 1 ? "review" : "compare");
     setNotice(`Generated ${result.runs.length} comparable build${result.runs.length === 1 ? "" : "s"}.`, "success");
   } catch (error) { setNotice(error.message, "error"); }
   finally { state.building = false; stopProgress(progressTimer); setBusy(button, false); updateChrome(); }
@@ -1401,7 +1609,7 @@ byId("comparison-explainer").addEventListener("change", (event) => {
 byId("comparison-results").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-select-run]");
   if (!button) return;
-  if (state.dirty && !window.confirm("Discard the unrecalculated placement edits and switch comparison result?")) return;
+  if (state.payload && !window.confirm("Switching results replaces the current draft and its placement edits. Continue?")) return;
   try {
     const payload = await api("/api/select-run", { run_index: Number(button.dataset.selectRun) });
     updateRunState(payload);
@@ -1411,7 +1619,7 @@ byId("comparison-results").addEventListener("click", async (event) => {
 
 byId("packet-list").addEventListener("click", (event) => {
   const button = event.target.closest("[data-order]");
-  if (!button || !state.layouts) return;
+  if (!button || !state.layouts || state.applyingSwap || state.validatingReview) return;
   const packet = Number(button.dataset.packet);
   const sequence = state.layouts[packet][button.dataset.type];
   const index = sequence.indexOf(button.dataset.id);
@@ -1429,7 +1637,7 @@ byId("packet-list").addEventListener("change", (event) => {
     return;
   }
   const select = event.target.closest("[data-move]");
-  if (!select || !state.layouts) return;
+  if (!select || !state.layouts || state.applyingSwap || state.validatingReview) return;
   const source = Number(select.dataset.from);
   const destination = Number(select.value);
   const type = select.dataset.type;
@@ -1444,7 +1652,8 @@ byId("packet-list").addEventListener("change", (event) => {
 });
 byId("apply-review").addEventListener("click", async (event) => {
   const button = event.currentTarget;
-  if (!state.layouts) return;
+  if (!state.layouts || state.validatingReview || state.applyingSwap) return;
+  state.validatingReview = true;
   setBusy(button, true, "Validating…");
   const timer = startProgress("Recalculating placements", ["Checking hard rules and soft scores"]);
   try {
@@ -1454,7 +1663,7 @@ byId("apply-review").addEventListener("click", async (event) => {
     renderReview();
     setNotice("Placements renumbered and recalculated against hard rules and soft scores.", "success");
   } catch (error) { setNotice(error.message, "error"); }
-  finally { stopProgress(timer); setBusy(button, false); updateChrome(); }
+  finally { state.validatingReview = false; stopProgress(timer); setBusy(button, false); updateChrome(); }
 });
 
 byId("run-audit").addEventListener("click", async (event) => {
@@ -1553,7 +1762,6 @@ byId("run-tune").addEventListener("click", async (event) => {
 byId("tune-results").addEventListener("click", (event) => {
   const button = event.target.closest("#apply-tuned");
   if (!button) return;
-  if (state.dirty && !window.confirm("Re-running discards unrecalculated placement edits. Continue?")) return;
   byId("weight-adjacent").value = button.dataset.adjacent;
   byId("weight-packet").value = button.dataset.packet;
   byId("weight-nearby").value = button.dataset.nearby;
@@ -1563,12 +1771,15 @@ byId("tune-results").addEventListener("click", (event) => {
 byId("audit-results").addEventListener("click", async (event) => {
   const button = event.target.closest("#rerun-builds");
   if (!button) return;
-  if (state.dirty && !window.confirm("Re-running discards unrecalculated placement edits. Continue?")) return;
+  if (!window.confirm("Re-running replaces the current draft. Download the project first if you need to keep it. Continue?")) return;
   const separate = byId("rerun-separate").checked;
   setBusy(button, true, "Re-running…");
   const timer = startProgress("Re-running builds with your judgments", ["Rebuilding and re-scoring all selected solvers"]);
   try {
-    const payload = await api("/api/rerun", { separate_flagged: separate });
+    const payload = await api("/api/rerun", {
+      separate_flagged: separate,
+      preferred_pairs: Object.values(state.concerns).filter((item) => item.preference && item.question_ids?.length === 2).map((item) => item.question_ids),
+    });
     updateRunState(payload);
     const result = await api("/api/audit", { request: byId("audit-request").value });
     renderAudit(result);
@@ -1793,7 +2004,6 @@ function renderSummary(issues) {
     const run = state.payload.runs.find((item) => item.index === state.payload.selected_run);
     const report = state.payload.draft.report;
     buildRows += summaryRow("Reviewing", run ? escapeHtml(`${optionLabel("solvers", run.solver)} · seed ${run.seed}`) : dash)
-      + summaryRow("Penalty", `${Number(report.score.total).toFixed(2)}${helpTip("Total soft penalty for the selected layout. Lower is preferred; this score does not replace hard-rule validation.")}`)
       + summaryRow("Hard rules", report.hard_errors.length ? `<span class="bad">${report.hard_errors.length} violation${report.hard_errors.length === 1 ? "" : "s"}</span>` : '<span class="ok">pass</span>')
       + summaryRow("Leftovers", report.leftover_ids.length)
       + (state.dirty ? summaryRow("Placements", '<span class="warn">unsaved edits</span>') : "");
@@ -1917,14 +2127,213 @@ function defaultPacketCount(templateId) {
   return 1;
 }
 
-initialize().then(() => {
+function projectUi() {
+  const controls = {};
+  document.querySelectorAll("#view-configure input[id], #view-configure select[id], #view-compare input[id]").forEach((input) => {
+    if (input.type === "file") return;
+    controls[input.id] = input.type === "checkbox" ? input.checked : input.value;
+  });
+  const quotas = {};
+  for (const type of ["tossup", "bonus"]) {
+    quotas[type] = [...document.querySelectorAll(`#${type}-quota-list .quota-row`)].map((row) => ({
+      selector: { category: row.querySelector(".quota-category").value, subcategory: row.querySelector(".quota-subcategory").value },
+      minimum: row.querySelector(".quota-min").value,
+      maximum: row.querySelector(".quota-max").value,
+    }));
+  }
+  return {
+    controls, quotas, patterns: state.patterns, concerns: state.concerns,
+    layouts: state.layouts, dirty: state.dirty, reviewPacket: state.reviewPacket,
+    templateDirty: state.templateDirty, source: state.poolSource || "", authors: state.authors,
+    selections: currentSelections(),
+  };
+}
+
+async function projectSnapshot() {
+  const revision = autosaveRevision;
+  const workspace = await api("/api/project", {});
+  if (revision !== autosaveRevision) throw new SnapshotChangedError("The workspace changed while saving; please retry.");
+  return { format: "qtpp-project", version: 1, workspace, ui: projectUi() };
+}
+
+class SnapshotChangedError extends Error {}
+
+function openProjectStore() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("qtpp-projects", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("projects");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+}
+
+async function projectStore(mode, value) {
+  const db = await openProjectStore();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("projects", mode);
+    const store = transaction.objectStore("projects");
+    const request = mode === "readonly" ? store.get("autosave") : store.put(value, "autosave");
+    transaction.oncomplete = () => { db.close(); resolve(request.result); };
+    transaction.onerror = () => { db.close(); reject(transaction.error); };
+    transaction.onabort = () => { db.close(); reject(transaction.error || new Error("Project save was aborted.")); };
+  });
+}
+
+let autosaveTimer;
+let autosaveInFlight = null;
+let autosavePending = false;
+let autosaveRevision = 0;
+let autosaveSavedRevision = 0;
+function scheduleAutosave() {
+  if (!state.autosaveReady || !state.pool) return;
+  autosaveRevision += 1;
+  window.clearTimeout(autosaveTimer);
+  autosaveTimer = window.setTimeout(saveAutosave, 500);
+}
+
+function saveAutosave() {
+  if (autosaveInFlight) { autosavePending = true; return autosaveInFlight; }
+  autosaveInFlight = (async () => {
+    try {
+      const revision = autosaveRevision;
+      await projectStore("readwrite", await projectSnapshot());
+      autosaveSavedRevision = revision;
+    } catch (error) {
+      if (error instanceof SnapshotChangedError) autosavePending = true;
+      else setNotice(`Could not save this project locally: ${error.message}`, "error");
+    } finally {
+      autosaveInFlight = null;
+      if (autosavePending) { autosavePending = false; scheduleAutosave(); }
+    }
+  })();
+  return autosaveInFlight;
+}
+
+async function restoreProject(project) {
+  if (!project || project.format !== "qtpp-project" || project.version !== 1 ||
+      !project.ui || typeof project.ui !== "object" || !project.ui.controls ||
+      typeof project.ui.controls !== "object" || Array.isArray(project.ui.controls) ||
+      !project.ui.quotas || !Array.isArray(project.ui.patterns) ||
+      project.ui.patterns.some((rule) => !rule || typeof rule !== "object" || Array.isArray(rule)) ||
+      !project.ui.concerns || typeof project.ui.concerns !== "object" || Array.isArray(project.ui.concerns) ||
+      !project.workspace || !project.workspace.pool || !Array.isArray(project.workspace.runs)) {
+    throw new Error("This is not a supported QTPP project file.");
+  }
+  for (const type of ["tossup", "bonus"]) {
+    if (!Array.isArray(project.ui.quotas[type]) || project.ui.quotas[type].some((quota) => !quota || !quota.selector || typeof quota.selector !== "object")) {
+      throw new Error("Project quotas are invalid.");
+    }
+  }
+  const pool = project.workspace.pool;
+  if (!Array.isArray(pool.tossups) || !Array.isArray(pool.bonuses)) throw new Error("Project pool is invalid.");
+  const ids = {
+    tossups: new Set(pool.tossups.map((question) => question.metadata?.id)),
+    bonuses: new Set(pool.bonuses.map((question) => question.metadata?.id)),
+  };
+  if (project.ui.dirty) {
+    if (!Array.isArray(project.ui.layouts) || project.ui.layouts.length !== project.workspace.draft_packets?.length) throw new Error("Project placements are invalid.");
+    const seen = new Set();
+    for (const layout of project.ui.layouts) {
+      for (const type of ["tossups", "bonuses"]) {
+        if (!Array.isArray(layout?.[type])) throw new Error("Project placements are invalid.");
+        for (const id of layout[type]) {
+          if (!ids[type].has(id) || seen.has(id)) throw new Error("Project placements contain unknown or duplicate questions.");
+          seen.add(id);
+        }
+      }
+    }
+  }
+  for (const [id, concern] of Object.entries(project.ui.concerns)) {
+    if (!concern || concern.id !== id || !Number.isInteger(concern.packet) || concern.packet < 0 ||
+        !Array.isArray(concern.question_ids) || concern.question_ids.length > 2 ||
+        concern.question_ids.some((qid) => !ids.tossups.has(qid) && !ids.bonuses.has(qid)) ||
+        !["unreviewed", "confirmed", "dismissed", "resolved"].includes(concern.status) ||
+        typeof concern.note !== "string" || concern.note.length > 500 ||
+        typeof concern.kind !== "string" || (concern.preference !== undefined && typeof concern.preference !== "boolean")) {
+      throw new Error("Project contains an invalid review concern.");
+    }
+  }
+  const result = await api("/api/restore-project", { project: project.workspace });
+  state.payload = null;
+  state.layouts = null;
+  poolLoaded(result.pool, project.ui.source || "Restored project");
+  if (project.workspace.template) loadTemplateForm(project.workspace.template);
+  for (const type of ["tossup", "bonus"]) {
+    byId(`${type}-quota-list`).innerHTML = project.ui.quotas[type].map(quotaRow).join("");
+  }
+  setPatterns(project.ui.patterns);
+  for (const [id, value] of Object.entries(project.ui.controls)) {
+    const input = byId(id);
+    if (!input || input.type === "file") continue;
+    if (input.type === "checkbox") input.checked = Boolean(value); else input.value = value;
+  }
+  for (const [name, values] of Object.entries(project.ui.selections || {})) {
+    if (!["solvers", "similarities"].includes(name) || !Array.isArray(values)) continue;
+    const inputName = name === "solvers" ? "solver" : "similarity";
+    document.querySelectorAll(`input[name="${inputName}"]`).forEach((input) => { input.checked = values.includes(input.value); });
+  }
+  state.concerns = project.ui.concerns;
+  state.authors = project.ui.authors || {};
+  state.reviewPacket = Number(project.ui.reviewPacket) || 0;
+  state.templateDirty = Boolean(project.ui.templateDirty);
+  if (result.payload) {
+    updateRunState(result.payload);
+    if (project.ui.dirty && Array.isArray(project.ui.layouts)) {
+      state.layouts = project.ui.layouts;
+      state.dirty = true;
+    }
+    showView("review");
+  } else showView("configure");
+  renderReview();
+  scheduleFeasibility();
+}
+
+byId("save-project").addEventListener("click", async () => {
+  try {
+    const project = await projectSnapshot();
+    download(new Blob([JSON.stringify(project, null, 2)], { type: "application/json" }), "qtpp-project.json");
+  } catch (error) { setNotice(`Could not download project: ${error.message}`, "error"); }
+});
+byId("open-project").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (state.pool && !window.confirm("Opening this project replaces the current workspace. Continue?")) {
+    event.target.value = "";
+    return;
+  }
+  state.autosaveReady = false;
+  window.clearTimeout(autosaveTimer);
+  if (autosaveInFlight) await autosaveInFlight;
+  try {
+    await restoreProject(JSON.parse(await file.text()));
+    setNotice("Project opened.", "success");
+  } catch (error) { setNotice(`Could not open project: ${error.message}`, "error"); }
+  state.autosaveReady = true;
+  scheduleAutosave();
+  event.target.value = "";
+});
+for (const name of ["input", "change", "click"]) {
+  document.addEventListener(name, (event) => {
+    if (name === "click" && event.target.closest("#save-project")) return;
+    scheduleAutosave();
+  });
+}
+
+initialize().then(async () => {
   state.startValue = byId("template-select").value;
   state.initialized = true;
   updateChrome();
+  try {
+    const saved = await projectStore("readonly");
+    if (saved && window.confirm("Restore the locally saved QTPP project?")) await restoreProject(saved);
+  } catch (error) {
+    setNotice(`Could not restore the locally saved project: ${error.message}`, "error");
+  }
+  state.autosaveReady = true;
 });
 
 window.addEventListener("beforeunload", (event) => {
-  if (!state.dirty && !state.templateDirty) return;
+  if (!state.dirty && !state.templateDirty && autosaveSavedRevision >= autosaveRevision) return;
   event.preventDefault();
   event.returnValue = "";
 });

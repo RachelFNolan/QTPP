@@ -268,6 +268,14 @@ the reported metrics.
 
 ## Generating and exporting packets
 
+The browser's portable project is a versioned JSON object with `format`
+`qtpp-project`, `version` 1, a `workspace` snapshot and browser `ui` state.
+It contains question text, packet placements, review marks and concerns,
+settings, and approved pair preferences. It is distinct from packet export
+JSON and should be treated as potentially sensitive local data. The browser
+also stores this object in IndexedDB for restoration at the same origin.
+
+
 Generate a draft and export JSON packets:
 
 ```python

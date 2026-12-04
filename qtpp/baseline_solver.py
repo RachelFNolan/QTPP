@@ -5,6 +5,7 @@ import time
 from collections import Counter
 from dataclasses import replace
 from itertools import product
+from typing import Sequence
 
 from .build_spec import (
     AllowedCountPatterns,
@@ -37,6 +38,7 @@ def solve_baseline(
     seed: int = 0,
     iterations: int = 20000,
     max_attempts: int = 500,
+    preferred_pairs: Sequence[tuple[str, str]] = (),
 ) -> SolverResult:
     """Pure-Python solver: random hard-rule-valid construction plus swap local search.
 
@@ -53,7 +55,7 @@ def solve_baseline(
 
     tossups, bonuses, attempts = construct_random(spec, index, rng, max_attempts)
 
-    accepted = _local_search(index, tossups, bonuses, scorer, weights, rng, iterations)
+    accepted = _local_search(index, tossups, bonuses, scorer, weights, rng, iterations, preferred_pairs)
     layouts = [
         optimize_order(
             PacketLayout(tuple(t), tuple(b)), index.category_of, scorer, weights, rng,
@@ -322,6 +324,7 @@ def _local_search(
     weights: SoftWeights,
     rng: random.Random,
     iterations: int,
+    preferred_pairs: Sequence[tuple[str, str]] = (),
 ) -> int:
     location: dict[str, tuple[int, bool, int] | None] = {
         question_id: None for question_id in (*index.tossup_ids, *index.bonus_ids)
@@ -336,12 +339,21 @@ def _local_search(
     }
     selectors = list(swappable)
     accepted = 0
+    preferred = {tuple(sorted(pair)) for pair in preferred_pairs}
 
     def penalty(packet: int, is_tossup: bool, position: int, question_id: str) -> float:
-        return placement_penalty(
+        base = placement_penalty(
             tossups[packet], bonuses[packet], is_tossup, position, question_id,
             index.category_of, scorer, weights,
         )
+        if not preferred:
+            return base
+        others = [
+            other for kind, sequence in ((True, tossups[packet]), (False, bonuses[packet]))
+            for offset, other in enumerate(sequence)
+            if kind != is_tossup or offset != position
+        ]
+        return base + sum(tuple(sorted((question_id, other))) in preferred for other in others)
 
     for _ in range(iterations):
         if not selectors:

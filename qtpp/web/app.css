@@ -39,6 +39,12 @@ button { cursor: pointer; }
 .sidebar-footer { margin-top: auto; padding: 20px 11px 0; color: #aebbd1; font-size: 11px; line-height: 1.6; }
 .sidebar-footer a { color: #c4d8fb; text-decoration: none; }
 .sidebar-footer a:hover { text-decoration: underline; }
+.sidebar-footer .button { margin: 4px 4px 4px 0; }
+.concern-list { display: grid; gap: 12px; padding: 0; list-style: none; }
+.concern-item { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.concern-item p { margin: 6px 0; font-size: 12px; }
+.concern-item .actions { margin-top: 8px; }
+.packet-list > .card { margin: 14px 0; }
 
 .main { max-width: 1660px; width: 100%; margin: 0 auto; padding: 26px clamp(22px, 4vw, 60px) 18px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--line); padding: 0 0 21px; margin-bottom: 26px; }

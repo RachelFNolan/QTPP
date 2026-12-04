@@ -13,9 +13,10 @@ python3 -m qtpp.web_app
 ```
 
 Open the address printed in the terminal, normally
-[http://127.0.0.1:8765](http://127.0.0.1:8765). The workspace binds to loopback
-and keeps the active pool and draft in memory for that app session. Stop it
-with **Ctrl+C** in the terminal.
+[http://127.0.0.1:8765](http://127.0.0.1:8765). The workspace binds to loopback.
+It automatically saves the current project in this browser on this computer
+and offers to restore it on the next visit to the same local address. Stop the
+server with **Ctrl+C**.
 
 ## Guided sample walkthrough
 
@@ -75,7 +76,13 @@ and/or same-subcategory tossups and bonuses that fall within a configured
 position window in a packet. See the [packet build rules](./reference.md#packet-build-rules)
 for the template shape.
 
-## Compare candidate layouts
+## Generate a draft and compare alternatives
+
+On **Compare**, press **Generate draft** to build with the default solver and
+similarity settings and go straight to Review. Open **Advanced build and
+comparison options** to select additional approaches or adjust settings.
+Generating or selecting another result replaces the current placements; save
+a project first if you need the earlier draft.
 
 Select the Python baseline solver and, if installed, the optional OR-Tools
 CP-SAT solver. You can compare available similarity configurations under the
@@ -110,6 +117,28 @@ between packets, and reorder them. Recalculation updates numbering, hard-rule
 validation, leftovers, and the selected draft's soft score. Revalidate edits
 before exporting.
 
+Start with **Check distribution** for packet sizes, category requirements,
+counts and any hard-rule violations. The review summary also reports set-wide
+violations and leftovers. Next, **Record concerns** presents possible repeated
+subcategories, alternate subcategories, text/topic connections, adjacent
+categories and matching tossup–bonus categories. The text/topic list contains
+up to five ranked pairs per packet; it does not detect every connection.
+Suggestions are prompts, not proof of an editorial problem.
+
+Confirm, dismiss, resolve or reopen a suggestion and add a note. You can also
+add an observation about a whole packet or link one or two of its questions.
+Recorded observations appear in an overview linking back to their packets.
+When confirming a pair, choose whether to use it as a soft preference in later
+drafts and suggested fixes; it does not become a hard rule. Approved pairs
+still together are reported after generation. You can change that choice on
+the concern. Review one or more packets before attempting fixes.
+
+For a linked pair, **Suggest a fix** previews up to three valid swaps or
+rearrangements. The draft changes only after you approve a swap; the app then
+revalidates it. Check the affected packets for new concerns and resolve the
+original concern yourself. Recalculate manual placement edits before asking
+for suggestions.
+
 Use the ⚑ button on a question to mark it as a possible conflict. A mark can
 optionally link a second question and carry a short note (up to 500
 characters). Marked questions show a badge, the packet picker shows how many
@@ -139,6 +168,20 @@ normalized-text hashes are stored, not question wording. This file is
 append-only and tracked in the repository. Builds can be rerun using matching
 judgments from the current pool. The audit and labels are optional; inspect
 the actual questions and decide how to handle uncertain pairs yourself.
+
+## Save and reopen a project
+
+The browser automatically saves the pool, draft, review concerns, marks,
+settings and placement edits in its local IndexedDB storage. It asks whether
+to restore the saved project when the app is opened again at the same local
+address. Storage can be cleared by browser settings; save a separate copy
+when the work matters. Saving failures are shown in the workspace.
+
+Use **Download project** and **Open project** in the sidebar for a portable
+JSON project. Opening one replaces the current workspace after confirmation.
+Project files and browser storage contain question text and editorial notes,
+unlike the ID-only calibration files; protect them and share only when
+authorized. Project files are for continuing work, not final packet exports.
 
 ## Export
 

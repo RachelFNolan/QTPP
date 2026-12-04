@@ -22,12 +22,12 @@ your own pool. You do not need to prepare a CSV or template first.
    count. Inspect packet sizes, quotas, and feasibility. The template sets
    hard constraints; it is an editable starting point rather than a required
    answer.
-3. **Compare build approaches.** Select a solver and similarity scorer, then
-   run one or more builds. Check hard-rule validity and leftovers first.
-   Compare scores only with their scorer's matching random baseline.
-4. **Review and arrange packets.** Inspect the questions and answers in a
-   candidate layout. Move or reorder questions and recalculate validation
-   after edits. Optionally use ⚑ to mark questions you think may conflict.
+3. **Generate packets.** Press **Generate draft** to create one draft and
+   open Review. Advanced options allow comparisons with other approaches.
+4. **Review and arrange packets.** Check distribution first, then inspect
+   and record possible concerns packet by packet. Use your judgment to
+   confirm or dismiss suggestions. Move questions yourself or preview an
+   optional swap, and revalidate after manual edits.
 5. **Investigate packet composition.** In Audit, ask a composition question
    and inspect the evidence and likely conflicts. Similarity flags are review
    prompts, not proof that questions are duplicates.

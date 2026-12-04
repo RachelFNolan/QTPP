@@ -4,6 +4,7 @@ import base64
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -64,6 +65,138 @@ class WorkspaceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workspace = Workspace(templates_dir=tempfile.mkdtemp(), labels_path=Path(tempfile.mkdtemp()) / "labels.jsonl")
         self.workspace._set_pool(tiny_pool())
+
+    def test_project_round_trip_preserves_draft_and_rejects_bad_project(self) -> None:
+        payload = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        self.workspace.review([{"tossups": [], "bonuses": ["b-1"]}])
+        project = json.loads(json.dumps(self.workspace.project()))
+        restored = Workspace(templates_dir=tempfile.mkdtemp(), labels_path=Path(tempfile.mkdtemp()) / "labels.jsonl")
+        result = restored.restore_project(project)
+        self.assertEqual(result["payload"]["draft"]["packets"][0]["tossups"], [])
+        self.assertTrue(result["payload"]["draft"]["report"]["hard_errors"])
+        self.assertEqual(result["payload"]["runs"][0]["score"], payload["runs"][0]["score"])
+        broken = json.loads(json.dumps(project))
+        broken["draft_packets"][0]["bonuses"][0]["question_id"] = "missing"
+        with self.assertRaises(WorkspaceError):
+            restored.restore_project(broken)
+        self.assertEqual(json.loads(json.dumps(restored.project())), project)
+
+    def test_project_preserves_legacy_marks_without_writing_label_file(self) -> None:
+        self.workspace.save_mark({"question_id": "tu-1", "other_id": "b-1", "note": "Check overlap"})
+        project = json.loads(json.dumps(self.workspace.project()))
+        path = Path(tempfile.mkdtemp()) / "labels.jsonl"
+        restored = Workspace(templates_dir=tempfile.mkdtemp(), labels_path=path)
+        restored.restore_project(project)
+        mark = restored.list_marks()["marks"][0]
+        self.assertEqual((mark["note"], mark["other_id"]), ("Check overlap", "b-1"))
+        self.assertFalse(path.exists())
+        self.assertFalse(path.with_name("review_marks.jsonl").exists())
+        restored.save_mark({"mark_id": mark["mark_id"], "note": "Reviewed", "status": "resolved"})
+        self.assertEqual(restored.list_marks()["marks"][0]["status"], "resolved")
+
+    def test_packet_review_shows_distribution_and_pairing_as_suggestion(self) -> None:
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        review = result["draft"]["packet_reviews"][0]
+        self.assertEqual(review["tossups"], {"actual": 1, "required": 1})
+        self.assertEqual(review["errors"], [])
+        self.assertTrue(any(item["kind"] == "pairing" for item in review["suggestions"]))
+
+    def test_packet_review_explains_alternate_subcategory_overlap(self) -> None:
+        pool = tiny_pool()
+        tossup = replace(pool.tossups[0], metadata=replace(
+            pool.tossups[0].metadata, topic=Topic("Literature", "Other Literature", "Poetry"),
+        ))
+        bonus = replace(pool.bonuses[0], metadata=replace(
+            pool.bonuses[0].metadata, topic=Topic("Literature", "Other Literature", "poetry"),
+        ))
+        self.workspace._set_pool(replace(pool, tossups=(tossup,), bonuses=(bonus,)))
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        suggestions = result["draft"]["packet_reviews"][0]["suggestions"]
+        self.assertTrue(any(item["kind"] == "subcategory" for item in suggestions))
+        self.assertTrue(any(item["kind"] == "alternate" and "Poetry" in item["reason"] for item in suggestions))
+        self.assertEqual(result["draft"]["report"]["hard_errors"], [])
+
+    def test_suggestion_ids_distinguish_question_ids_containing_colons(self) -> None:
+        pool = tiny_pool()
+        tossups = tuple(
+            replace(pool.tossups[0], metadata=replace(pool.tossups[0].metadata, id=question_id))
+            for question_id in ("a", "a:b", "b:c", "c")
+        )
+        self.workspace._set_pool(replace(pool, tossups=tossups, bonuses=()))
+        result = self.workspace.generate({
+            "template": {**tiny_template(), "tossup_capacity": 4, "bonus_capacity": 0},
+            "packet_count": 1, "solvers": ["baseline"],
+            "similarities": ["balanced-tfidf"], "baseline_samples": 1,
+        })
+        suggestions = result["draft"]["packet_reviews"][0]["suggestions"]
+        ids = [item["id"] for item in suggestions]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_pair_preference_is_soft_and_reports_when_unavoidable(self) -> None:
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1, "preferred_pairs": [["tu-1", "b-1"]],
+        })
+        self.assertEqual(result["draft"]["report"]["approved_pairs_together"], [["tu-1", "b-1"]])
+        self.assertGreaterEqual(self.workspace._runs[0].scorer.score("tu-1", "b-1"), 1.0)
+        with self.assertRaises(WorkspaceError):
+            self.workspace.generate({
+                "template": tiny_template(), "packet_count": 1,
+                "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+                "preferred_pairs": [["tu-1", "missing"]],
+            })
+
+    def test_suggested_swaps_are_previewed_and_preserve_hard_rules(self) -> None:
+        pool = tiny_pool()
+        extra_tu = replace(pool.tossups[0], metadata=replace(pool.tossups[0].metadata, id="tu-2"))
+        extra_b = replace(pool.bonuses[0], metadata=replace(pool.bonuses[0].metadata, id="b-2"))
+        self.workspace._set_pool(replace(pool, tossups=(*pool.tossups, extra_tu), bonuses=(*pool.bonuses, extra_b)))
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 2,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        original = result["draft"]["packets"]
+        first = original[0]["tossups"][0]
+        second = original[0]["bonuses"][0]
+        candidates = self.workspace.suggest_swaps({"first_id": first, "second_id": second})["suggestions"]
+        self.assertTrue(candidates)
+        self.assertEqual(len(candidates[0]["impact"]), 2)
+        self.assertTrue(all("new_suggestions" in item for item in candidates[0]["impact"]))
+        self.assertEqual(self.workspace.project()["draft_packets"][0]["tossups"][0]["question_id"], first)
+        reviewed = self.workspace.review(candidates[0]["layouts"])
+        self.assertEqual(reviewed["draft"]["report"]["hard_errors"], [])
+        self.assertFalse(any(first in packet["tossups"] + packet["bonuses"] and second in packet["tossups"] + packet["bonuses"] for packet in reviewed["draft"]["packets"]))
+
+    def test_preferred_cross_type_pair_influences_both_solvers_without_score_weights(self) -> None:
+        pool = tiny_pool()
+        extra_tu = replace(pool.tossups[0], metadata=replace(pool.tossups[0].metadata, id="tu-2"))
+        extra_b = replace(pool.bonuses[0], metadata=replace(pool.bonuses[0].metadata, id="b-2"))
+        self.workspace._set_pool(replace(pool, tossups=(*pool.tossups, extra_tu), bonuses=(*pool.bonuses, extra_b)))
+        solvers = ["baseline"] + (["cpsat"] if cpsat_solver.cp_model is not None else [])
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 2,
+            "solvers": solvers, "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1, "preferred_pairs": [["tu-1", "b-1"]],
+            "soft_weights": {"adjacent_category": 0, "same_packet": 0, "nearby": 0, "window": 1},
+        })
+        for index in range(len(solvers)):
+            with self.subTest(solver=solvers[index]):
+                current = result if index == 0 else self.workspace.select_run(index)
+                self.assertEqual(current["draft"]["report"]["approved_pairs_together"], [])
 
     def test_pool_summary_counts_distinct_nonblank_alternate_subcategories(self) -> None:
         pool = QuestionSet(
@@ -395,6 +528,9 @@ class WorkspaceTests(unittest.TestCase):
                     {"request": "too much 20th century material"},
                 )
                 self.assertEqual(audit["interpretation"]["century"], 20)
+                project = self._post(server.server_port, "/api/project", {})
+                restored = self._post(server.server_port, "/api/restore-project", {"project": project})
+                self.assertEqual(restored["payload"]["draft"]["packets"][0]["tossups"], ["tu-1"])
                 exported = self._post(server.server_port, "/api/export", {})
                 self.assertEqual(len(exported["files"]), 1)
                 document_export = self._post(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import time
 from itertools import combinations
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from .build_spec import (
     AllowedCountPatterns,
@@ -41,6 +41,7 @@ def solve_cpsat(
     seed: int = 0,
     time_limit: float = 30.0,
     top_pairs: int = 1500,
+    preferred_pairs: Sequence[tuple[str, str]] = (),
     workers: int = 1,
     separate: Iterable[tuple[str, str]] = (),
 ) -> SolverResult:
@@ -235,6 +236,13 @@ def solve_cpsat(
             together = model.NewBoolVar("")
             model.Add(together >= x[a, p] + x[b, p] - 1)
             penalties.append(weight * together)
+    for a, b in preferred_pairs:
+        if (a, 0) not in x or (b, 0) not in x:
+            continue
+        for p in packets:
+            together = model.NewBoolVar("")
+            model.Add(together >= x[a, p] + x[b, p] - 1)
+            penalties.append(PENALTY_SCALE * together)
     model.Minimize(sum(penalties))
 
     solver = cp_model.CpSolver()

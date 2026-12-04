@@ -95,6 +95,14 @@ build. See [`similarity.py`](../qtpp/similarity.py) and the
 
 ## Reading comparisons
 
+An editor may explicitly approve a confirmed pair as a preference for future
+drafts. The baseline and CP-SAT solvers add a separate soft cost of 1 for
+each approved pair that remains together, including tossup–bonus pairs; it
+does not make the pair a hard constraint. This cost is in addition to the
+ordinary similarity calculation and is not included in the displayed
+soft-score breakdown or random-baseline comparison. Approved pairs still
+together are listed in the draft report.
+
 Raw penalties depend on the scorer and its scale, so raw scores from different
 scorers are not directly comparable. The workspace also compares each build
 with random layouts that obey the same hard rules, scored with the same

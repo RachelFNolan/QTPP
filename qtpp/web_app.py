@@ -73,6 +73,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 result = self.workspace.rerun(payload)
             elif route == "/api/review":
                 result = self.workspace.review(payload.get("packets"))
+            elif route == "/api/suggest-swaps":
+                result = self.workspace.suggest_swaps(payload)
             elif route == "/api/audit":
                 result = self.workspace.audit(payload.get("request", ""))
             elif route == "/api/select-run":
@@ -83,6 +85,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 result = self.workspace.list_marks()
             elif route == "/api/mark":
                 result = self.workspace.save_mark(payload)
+            elif route == "/api/project":
+                result = self.workspace.project()
+            elif route == "/api/restore-project":
+                result = self.workspace.restore_project(payload.get("project"))
             elif route == "/api/export":
                 result = self.workspace.export(payload)
             else:

@@ -3,8 +3,8 @@
 ## Does QTPP send my question data to a server?
 
 The browser workspace serves locally and binds to loopback. The core app does
-not call a hosted service. Its active pool and build draft stay in memory for
-the current app session. Optional embedding backends may need separate model
+not call a hosted service. The browser automatically stores the active project
+locally for restoration. Optional embedding backends may need separate model
 downloads or dependencies; they are not required for the default workflow.
 
 ## What should I use to get started?
@@ -50,10 +50,11 @@ better on every pool. CP-SAT can also take longer or time out. See the
 
 ## How do I save a template or build?
 
-Templates can be downloaded as JSON and imported in a later session. Packet
-exports are downloaded as files. The current workspace does not save the
-entire in-memory session, selected build, and review edits for later
-restoration; export anything you need to keep.
+The browser automatically saves the active project locally and offers to
+restore it at the same local address. Use **Download project** and **Open
+project** for a portable copy, and export packet files separately. Project
+files and browser storage include question text and editorial notes. Browser
+storage can be cleared, so download a project when you need a separate copy.
 
 ## What can I export?
 
@@ -74,7 +75,9 @@ Marks made with the ⚑ button in Review are appended to
 `calibration/review_marks.jsonl`. It stores question IDs, optional notes, status
 and timestamps, not question text, and is tracked in the repository. The latest
 record for a mark takes precedence. Notes may contain anything you type, so
-check them before sharing the file.
+check them before sharing the file. A project also carries its marks; restored
+marks remain in the project until edited, at which point the edit is appended
+to the local marks file.
 
 ## Is the guided sample required?
 
