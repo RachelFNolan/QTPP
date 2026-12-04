@@ -23,3 +23,10 @@ dist/
 # macOS
 .DS_Store
 Test Questions/*/
+
+# Local testing-note screenshots
+/planning/image.png
+/planning/image-1.png
+/planning/image-2.png
+/planning/image-3.png
+/planning/image-4.png
