@@ -40,6 +40,25 @@ No. Similarity is a ranking signal based on text and topic features, not a
 duplicate detector or an editorial judgment. Inspect flagged questions in
 context and decide whether they belong together.
 
+## What is the difference between suggestions, editor notes, and ⚑ marks?
+
+Review suggestions are generated prompts based on topic metadata, layout, and
+existing text/topic similarity. They are not proof of an editorial problem.
+Expand a suggestion to inspect the full question and answer. Confirming keeps a
+concern open; dismissing hides it from the active list but keeps it in history;
+resolving moves it to history after you address it. Repeated-subcategory
+references appear only when an enabled tossup–bonus separation rule is
+violated, and link to the hard-rule error rather than creating a separate
+concern. A tossup and bonus sharing a subcategory is not a concern by itself
+when the selected distribution allows it. Unreviewed prompts saved by older
+drafts are hidden, while explicitly confirmed concerns remain available.
+
+Editor notes are observations you choose to record. The ⚑ button creates a
+separate question mark for your own follow-up; marks do not affect scores or
+hard-rule validation. A linked mark can optionally record a “Too similar” pair
+label for re-runs. This is separate from opting a confirmed concern into a
+soft pair preference for future drafts and suggested fixes.
+
 ## Which solver should I use?
 
 The Python baseline is the built-in default and needs no solver dependency.
@@ -72,12 +91,12 @@ file's changes before sharing or committing them.
 ## Where are Review marks and notes saved?
 
 Marks made with the ⚑ button in Review are appended to
-`calibration/review_marks.jsonl`. It stores question IDs, optional notes, status
-and timestamps, not question text, and is tracked in the repository. The latest
-record for a mark takes precedence. Notes may contain anything you type, so
-check them before sharing the file. A project also carries its marks; restored
-marks remain in the project until edited, at which point the edit is appended
-to the local marks file.
+`calibration/review_marks.jsonl`. It stores question IDs, optional notes,
+statuses, pool/reviewer metadata and timestamps, not question text, and is
+tracked in the repository. The latest record for a mark takes precedence.
+Notes may contain anything you type, so check them before sharing the file. A
+project also carries its marks; restored marks remain in the project until
+edited, at which point the edit is appended to the local marks file.
 
 ## Is the guided sample required?
 

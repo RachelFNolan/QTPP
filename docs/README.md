@@ -24,3 +24,5 @@ development dependencies, tests, and documentation practices.
 The [implementation plan](../planning/PLAN.md) and
 [roadmap](../planning/ROADMAP.md) are working project notes, not user
 documentation or a promise that every roadmap item will be built.
+Use [testing notes](../planning/TESTING-NOTES.md) to record observations and
+suggestions while trying the app.

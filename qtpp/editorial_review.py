@@ -6,10 +6,15 @@ from itertools import combinations
 from typing import Any, Mapping, Sequence
 
 from .build_spec import PacketBuildSpec
-from .model import Bonus, Tossup
+from .model import Bonus, Topic, Tossup
 from .scoring import PacketLayout
 from .similarity import GENERIC_FAMILIES, PairScorer
-from .solving import PoolIndex, validate_layouts
+from .solving import PoolIndex, separation_conflict_message, separation_conflicts, validate_layouts
+
+
+def alternate_subcategory_key(topic: Topic) -> str | None:
+    alternate = (topic.alternate_subcategory or "").strip().casefold()
+    return alternate if alternate and alternate not in GENERIC_FAMILIES else None
 
 
 def packet_reviews(
@@ -42,6 +47,27 @@ def packet_reviews(
                 "minimum": quota.minimum,
                 "maximum": quota.maximum,
             })
+        separation_references = []
+        if spec.separation is not None:
+            for tossup_position, bonus_position in separation_conflicts(
+                layout.tossups, layout.bonuses, index.selector_of, spec.separation
+            ):
+                first = layout.tossups[tossup_position - 1]
+                second = layout.bonuses[bonus_position - 1]
+                left = questions[first].metadata.topic
+                right = questions[second].metadata.topic
+                if left.category != right.category or left.subcategory != right.subcategory:
+                    continue
+                message = separation_conflict_message(
+                    tossup_position, bonus_position, spec.separation
+                )
+                separation_references.append({
+                    "id": f"{number}:separation:{tossup_position}:{bonus_position}",
+                    "anchor": f"distribution-rule-{number}-{tossup_position}-{bonus_position}",
+                    "question_ids": [first, second],
+                    "reason": f"Both are in {left.category} / {left.subcategory}.",
+                    "error": f"packet {number}: {message}",
+                })
         suggestions: list[dict[str, Any]] = []
 
         def add(kind: str, reason: str, first: str, second: str) -> None:
@@ -57,12 +83,10 @@ def packet_reviews(
         for first, second in combinations(ids, 2):
             left = questions[first].metadata.topic
             right = questions[second].metadata.topic
-            if left.category == right.category and left.subcategory == right.subcategory:
-                add("subcategory", f"Both are in {left.category} / {left.subcategory}.", first, second)
-            a = (left.alternate_subcategory or "").strip()
-            b = (right.alternate_subcategory or "").strip()
-            if a and a.casefold() == b.casefold() and a.casefold() not in GENERIC_FAMILIES:
-                add("alternate", f"Both have alternate subcategory {a}.", first, second)
+            alternate = alternate_subcategory_key(left)
+            if alternate and alternate == alternate_subcategory_key(right):
+                name = (left.alternate_subcategory or "").strip()
+                add("alternate", f"Both have alternate subcategory {name}.", first, second)
             score = scorer.score(first, second)
             if score > 0:
                 ranked.append((score, first, second))
@@ -83,6 +107,7 @@ def packet_reviews(
             "quotas": quotas,
             "composition": list(composition.values()),
             "errors": [error for error in errors if error.startswith(f"packet {number}:")],
+            "separation_references": separation_references,
             "suggestions": suggestions,
         })
     return reviews

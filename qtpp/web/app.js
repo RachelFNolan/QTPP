@@ -676,7 +676,7 @@ function renderReview() {
     return;
   }
   state.locations = questionLocations();
-  summary.innerHTML = reviewMessage() + renderMarksSummary() + renderConcernsOverview();
+  summary.innerHTML = reviewMessage() + renderConcernsOverview() + renderMarksSummary();
   if (state.dirty) {
     summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Unsaved placement edits.</strong> Recalculate and validate before audit or export.</div>`);
   }
@@ -697,6 +697,8 @@ function renderReview() {
     </label>
     ${renderDistribution(review)}
     ${renderConcerns(packetIndex, review, questions)}
+    ${renderEditorNotes(packetIndex, questions)}
+    ${renderSwapPreview(questions)}
     <article class="packet-card">
       <header class="packet-header">
         <strong>${escapeHtml(packet.name)}</strong>
@@ -708,13 +710,52 @@ function renderReview() {
     </article>`;
 }
 
+function isUnreviewedSubcategorySuggestion(item) {
+  return item.kind === "subcategory" && (!item.status || item.status === "unreviewed");
+}
+
 function renderConcernsOverview() {
-  const items = Object.values(state.concerns);
+  const items = Object.values(state.concerns).filter((item) => !isUnreviewedSubcategorySuggestion(item));
   if (!items.length) return "";
   const packets = state.payload.draft.packets;
-  return `<div class="review-banner"><strong>Recorded concerns across packets: ${items.length}</strong><ul>
-    ${items.map((item) => `<li><button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
-      · ${escapeHtml(item.status)}${item.note ? ` — ${escapeHtml(item.note)}` : ` — ${escapeHtml(item.reason || "Concern")}`}</li>`).join("")}</ul></div>`;
+  const active = items.filter((item) => !["dismissed", "resolved"].includes(item.status));
+  const history = items.filter((item) => ["dismissed", "resolved"].includes(item.status));
+  const describe = (item) => item.note || item.reason || (item.kind === "note" ? "Editor note" : "Suggested concern");
+  return `<div class="review-banner concern-overview"><strong>Recorded concerns across packets: ${active.length} active${history.length ? ` · ${history.length} in history` : ""}</strong>
+    ${active.length ? `<ul>${active.map((item) => `<li><button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
+      · ${escapeHtml(concernStatusLabel(item.status))} — ${escapeHtml(describe(item))}</li>`).join("")}</ul>` : '<p>No recorded concerns are active.</p>'}
+    ${history.length ? `<details><summary>Resolved and dismissed history (${history.length})</summary><ul>
+      ${history.map((item) => `<li data-concern-id="${escapeHtml(item.id)}">
+        <button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
+        · ${escapeHtml(concernStatusLabel(item.status))} — ${escapeHtml(describe(item))}
+        <button type="button" class="button secondary small" data-concern-restore="${escapeHtml(item.id)}">${item.status === "dismissed" ? "Restore" : "Reopen"}</button>
+        ${item.status === "resolved" && item.question_ids?.length === 2 ? `<label class="inline-check"><input type="checkbox" data-history-preference="${escapeHtml(item.id)}" ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+      </li>`).join("")}
+    </ul></details>` : ""}</div>`;
+}
+
+function concernStatusLabel(status) {
+  return ({
+    unreviewed: "Not reviewed",
+    confirmed: "Confirmed · still open",
+    dismissed: "Not a concern",
+    resolved: "Resolved",
+  })[status] || "Not reviewed";
+}
+
+function renderMarksSummary() {
+  const open = state.marks.filter((mark) => mark.status === "open");
+  const resolved = state.marks.filter((mark) => mark.status === "resolved");
+  if (!open.length && !resolved.length) return "";
+  const row = (mark) => `<li class="${mark.status}">
+    <button type="button" class="link-button" data-mark-jump="${escapeHtml(mark.question_id)}">${escapeHtml(locationLabel(mark.question_id))}</button>
+    ${mark.other_id ? ` ↔ <button type="button" class="link-button" data-mark-jump="${escapeHtml(mark.other_id)}">${escapeHtml(locationLabel(mark.other_id))}</button>` : ""}
+    ${mark.note ? `<span class="mark-note-text">— ${escapeHtml(mark.note)}</span>` : ""}
+    ${mark.status === "resolved" ? '<em class="small muted-text">resolved</em>' : ""}
+  </li>`;
+  return `<div class="review-banner mark-summary"><strong>Your ⚑ editor marks: ${open.length} open${resolved.length ? ` · ${resolved.length} resolved` : ""}</strong>
+    <p>These are your own follow-up notes, separate from generated suggestions. They do not affect scores or hard-rule validation.</p>
+    <ul>${[...open, ...resolved].map(row).join("")}</ul></div>`;
 }
 
 function renderDistribution(review) {
@@ -728,10 +769,16 @@ function renderDistribution(review) {
     `<li>${escapeHtml(row.category)} / ${escapeHtml(row.subcategory)}: ${row.tossups} tossups, ${row.bonuses} bonuses</li>`).join("");
   const patterns = state.payload.draft.distribution_patterns.map((rule) =>
     `<li>${escapeHtml(isSimpleRule(rule) ? ruleSentence(rule) : describeOtherRule(rule))}</li>`).join("");
+  const referenceByError = new Map((review.separation_references || []).map((item) => [item.error, item]));
+  const errors = review.errors.map((error) => {
+    const reference = referenceByError.get(error);
+    const anchor = reference ? ` id="${escapeHtml(reference.anchor)}"` : "";
+    return `<li${anchor}>${escapeHtml(error)}</li>`;
+  }).join("");
   return `<article class="card"><h3>1. Check distribution</h3>
     <p>${review.tossups.actual} / ${review.tossups.required} tossups · ${review.bonuses.actual} / ${review.bonuses.required} bonuses</p>
     ${state.dirty ? '<p class="review-banner warn">Placements have changed. Recalculate to update this check and the suggestions below.</p>' : ""}
-    ${review.errors.length ? `<ul>${review.errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : '<p>Packet-level hard rules pass.</p>'}
+    ${review.errors.length ? `<ul>${errors}</ul>` : '<p>Packet-level hard rules pass.</p>'}
     ${quotas ? `<details><summary>Category requirements and counts</summary><ul>${quotas}</ul></details>` : ""}
     ${patterns ? `<details><summary>Additional distribution requirements</summary><ul>${patterns}</ul></details>` : ""}
     ${composition ? `<details><summary>All category and subcategory counts</summary><ul>${composition}</ul></details>` : ""}
@@ -739,43 +786,99 @@ function renderDistribution(review) {
 }
 
 function renderConcerns(packetIndex, review, questions) {
-  const recorded = Object.values(state.concerns).filter((item) => item.packet === packetIndex);
+  const recorded = Object.values(state.concerns).filter((item) =>
+    item.packet === packetIndex && item.kind !== "note" && !isUnreviewedSubcategorySuggestion(item)
+  );
   const suggestions = review.suggestions.map((item) => ({
     ...item, packet: packetIndex, status: "unreviewed", note: "", ...state.concerns[item.id],
-  }));
+  })).filter((item) => !isUnreviewedSubcategorySuggestion(item));
   const suggestedIds = new Set(suggestions.map((item) => item.id));
   const items = [...suggestions, ...recorded.filter((item) => !suggestedIds.has(item.id))];
-  const labels = { subcategory: "Subcategory", alternate: "Alternate subcategory", theme: "Possible theme", arrangement: "Category clustering", pairing: "Corresponding tossup and bonus", note: "Editor note" };
-  const rows = items.map((item) => {
-    const positions = (item.question_ids || []).map((id) =>
-      `${locationLabel(id)} · ${answerPreview(questions[id])}`).join(" ↔ ");
-    const stale = item.kind !== "note" && !suggestedIds.has(item.id);
+  const activeItems = items.filter((item) => !["dismissed", "resolved"].includes(item.status));
+  const dismissedItems = items.filter((item) => item.status === "dismissed");
+  const labels = { subcategory: "Earlier subcategory concern", alternate: "Alternate subcategory", theme: "Possible theme", arrangement: "Category clustering", pairing: "Corresponding tossup and bonus" };
+  const renderItem = (item) => {
+    const stale = !suggestedIds.has(item.id);
+    const status = item.status || "unreviewed";
+    const actions = status === "confirmed"
+      ? `<button type="button" class="button secondary small" data-concern-status="resolved">Mark resolved</button>
+         <button type="button" class="button secondary small" data-concern-status="dismissed">Not a concern</button>`
+      : `<button type="button" class="button secondary small" data-concern-status="confirmed">Confirm concern</button>
+         <button type="button" class="button secondary small" data-concern-status="dismissed">Not a concern</button>`;
     return `<li class="concern-item" data-concern-id="${escapeHtml(item.id)}">
-      <strong>${escapeHtml(labels[item.kind] || "Concern")}</strong> · ${escapeHtml(item.status)}${stale ? " · no longer suggested in this packet" : ""}
-      <p>${escapeHtml(item.reason || "")}${positions ? `<br>${escapeHtml(positions)}` : ""}</p>
-      <label>Note <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
-      ${(item.question_ids || []).length === 2 && ["confirmed", "resolved"].includes(item.status) ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as a preference in future drafts and suggested fixes</label>` : ""}
-      <div class="actions">
-        <button type="button" class="button secondary small" data-concern-status="confirmed">Confirm</button>
-        <button type="button" class="button secondary small" data-concern-status="dismissed">Dismiss</button>
-        <button type="button" class="button secondary small" data-concern-status="resolved">Resolve</button>
-        <button type="button" class="button secondary small" data-concern-status="unreviewed">Reopen</button>
+      <div class="concern-title"><strong>${escapeHtml(labels[item.kind] || "Suggested concern")}</strong><span class="concern-status">${escapeHtml(concernStatusLabel(status))}</span>${stale ? '<span class="concern-status">No longer suggested</span>' : ""}</div>
+      <p>${escapeHtml(item.reason || "")}</p>
+      ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
+      <label>Editor note <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
+      ${(item.question_ids || []).length === 2 && status === "confirmed" ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+      <div class="actions">${actions}
         <button type="button" class="button secondary small" data-concern-save>Save note</button>
         ${(item.question_ids || []).length === 2 ? `<button type="button" class="button secondary small" data-concern-suggest ${state.dirty ? "disabled" : ""}>Suggest a fix</button>` : ""}
       </div></li>`;
-  }).join("");
+  };
+  const rows = activeItems.map(renderItem).join("");
+  const dismissed = dismissedItems.length
+    ? `<details class="concern-history"><summary>Dismissed suggestions (${dismissedItems.length})</summary><ul>
+        ${dismissedItems.map((item) => `<li class="concern-item" data-concern-id="${escapeHtml(item.id)}">
+          <strong>${escapeHtml(labels[item.kind] || "Suggested concern")}</strong> · Not a concern
+          <p>${escapeHtml(item.reason || "")}</p>
+          ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
+          <button type="button" class="button secondary small" data-concern-restore="${escapeHtml(item.id)}">Restore to review</button>
+        </li>`).join("")}
+      </ul></details>` : "";
+  const references = (review.separation_references || []).map((item) =>
+    `<li class="concern-item rule-reference">
+      <div class="concern-title"><strong>Repeated subcategory · hard-rule reference</strong><span class="concern-status">Not a separate concern</span></div>
+      <p>${escapeHtml(item.reason)} This pair also violates an enabled tossup–bonus separation rule.</p>
+      ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
+      <a class="link-button" href="#${escapeHtml(item.anchor)}">See the authoritative error in Check distribution</a>
+    </li>`).join("");
+  return `<article class="card"><h3>2. Review suggestions</h3>
+    <p class="small muted-text">These generated prompts are not proof of an editorial problem. Expand a question to inspect its full text and answer. Confirm a concern to keep it open; mark it resolved only after addressing it.</p>
+    ${references ? `<h4>Hard-rule references</h4><ul class="concern-list">${references}</ul>` : ""}
+    ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No active suggestions for this packet. Hard-rule violations, if any, remain listed under Check distribution.</p>'}
+    ${dismissed}</article>`;
+}
+
+function renderEditorNotes(packetIndex, questions) {
+  const notes = Object.values(state.concerns)
+    .filter((item) => item.packet === packetIndex && item.kind === "note" && !["dismissed", "resolved"].includes(item.status));
+  const rows = notes.map((item) => `<li class="concern-item editor-note" data-concern-id="${escapeHtml(item.id)}">
+    <div class="concern-title"><strong>Editor note</strong><span class="concern-status">${escapeHtml(concernStatusLabel(item.status))}</span></div>
+    ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
+    <label>Observation <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
+    ${(item.question_ids || []).length === 2 && item.status === "confirmed" ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+    <div class="actions"><button type="button" class="button secondary small" data-concern-status="resolved">Mark resolved</button>
+      <button type="button" class="button secondary small" data-concern-save>Save note</button>
+      ${(item.question_ids || []).length === 2 ? `<button type="button" class="button secondary small" data-concern-suggest ${state.dirty ? "disabled" : ""}>Suggest a fix</button>` : ""}</div>
+  </li>`).join("");
   const choices = [...state.layouts[packetIndex].tossups, ...state.layouts[packetIndex].bonuses]
     .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(`${locationLabel(id)} · ${answerPreview(questions[id])}`)}</option>`).join("");
-  return `<article class="card"><h3>2. Record concerns</h3>
-    <p class="small muted-text">Suggestions are prompts, not confirmed conflicts. Record observations now and resolve them later.</p>
-    <ul class="concern-list">${rows || "<li>No suggestions yet. You can add a note below.</li>"}</ul>
+  return `<article class="card editor-notes-card"><h3>Editor notes and question marks</h3>
+    <p class="small muted-text">Use an editor note for your own observation, or use ⚑ on a question to flag it for follow-up. These are separate from generated suggestions. Only an explicitly selected pair preference or label can influence later drafts; neither changes hard-rule validation.</p>
+    ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No editor notes for this packet yet.</p>'}
     <div class="field-grid two">
       <label>First question (optional) <select id="concern-first"><option value="">Packet-level note</option>${choices}</select></label>
       <label>Second question (optional) <select id="concern-second"><option value="">None</option>${choices}</select></label>
     </div>
     <label>Observation <input id="concern-new-note" maxlength="500" placeholder="What should be reviewed?"></label>
-    <button type="button" class="button secondary small" id="concern-add">Add observation</button>
-    ${renderSwapPreview(questions)}</article>`;
+    <button type="button" class="button secondary small" id="concern-add">Add editor note</button>
+  </article>`;
+}
+
+function renderQuestionContext(id, questions) {
+  const question = questions[id];
+  if (!question) return "";
+  return `<details class="concern-question">
+    <summary>${escapeHtml(locationLabel(id))} · ${escapeHtml(answerPreview(question))}</summary>
+    <div class="question-context"><span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${renderQuestionText(question)}</div>
+  </details>`;
+}
+
+function renderQuestionText(question) {
+  return question.type === "tossup"
+    ? `<p class="question-text">${formatText(question.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(question.answer)}</p>`
+    : `<p class="question-text">${formatText(question.leadin)}</p>${question.parts.map((part, partIndex) => `<p class="question-text"><b>[${partIndex + 1}]</b> ${formatText(part.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(part.answer)}</p>`).join("")}`;
 }
 
 function renderSwapPreview(questions) {
@@ -815,14 +918,13 @@ function renderPacketRows(layout, packetIndex, questions) {
 function renderQuestionCell(id, index, type, packetIndex, questions) {
   const question = id === undefined ? null : questions[id];
   if (!question) return '<div class="question-cell empty"></div>';
-  const body = question.type === "tossup"
-      ? `<p class="question-text">${formatText(question.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(question.answer)}</p>`
-      : `<p class="question-text">${formatText(question.leadin)}</p>${question.parts.map((part, partIndex) => `<p class="question-text"><b>[${partIndex + 1}]</b> ${formatText(part.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(part.answer)}</p>`).join("")}`;
+  const body = renderQuestionText(question);
   const touching = marksTouching(id);
+  const editing = state.markEditor?.questionId === id;
   const badge = touching.length
     ? `<span class="mark-badge" title="${escapeHtml(touching.map((mark) => mark.note).filter(Boolean).join(" · ") || "Marked as a possible conflict")}">⚑ Possible conflict</span>`
     : "";
-  const editor = state.markEditor && state.markEditor.questionId === id ? renderMarkEditor(id, questions) : "";
+  const editor = editing ? renderMarkEditor(id, questions) : "";
   return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}"><div class="question-row">
       <span class="question-number">${String(index + 1).padStart(2, "0")}</span>
       <div class="question-main">
@@ -830,7 +932,7 @@ function renderQuestionCell(id, index, type, packetIndex, questions) {
         ${body}
       </div>
       <div class="question-actions">
-        <button class="icon-button${touching.length ? " active" : ""}" title="Mark or annotate a possible conflict" aria-label="Mark possible conflict" aria-pressed="${touching.length > 0}" data-mark-open="${escapeHtml(id)}">⚑</button>
+        <button class="icon-button${touching.length || editing ? " active" : ""}" title="${editing ? "Editor mark form open" : "Add or edit an editor mark"}" aria-label="Add or edit editor mark" aria-expanded="${Boolean(editing)}" data-mark-open="${escapeHtml(id)}">⚑</button>
         <button class="icon-button" title="Move up" aria-label="Move up" data-order="up" data-packet="${packetIndex}" data-type="${type}" data-id="${escapeHtml(id)}">↑</button>
         <button class="icon-button" title="Move down" aria-label="Move down" data-order="down" data-packet="${packetIndex}" data-type="${type}" data-id="${escapeHtml(id)}">↓</button>
         <select class="move-select" aria-label="Move question to packet" data-move="${escapeHtml(id)}" data-type="${type}" data-from="${packetIndex}">
@@ -907,9 +1009,10 @@ function renderMarkEditor(id, questions) {
       answerPreview(questions[other]),
     ].filter(Boolean).join(" — "))}</option>`).join("");
   return `<div class="mark-editor" data-mark-editor="${escapeHtml(id)}" data-mark-id="${escapeHtml(existing ? existing.mark_id : "")}">
+    <p><strong>Editor mark:</strong> your own follow-up note, separate from generated suggestions. It does not affect scores or hard-rule validation.</p>
     <label>Possible conflict with <select class="mark-other"><option value="">(no specific question)</option>${options}</select></label>
     <label>Note <textarea class="mark-note" maxlength="500" rows="2" placeholder="Optional: what overlaps or why this worries you">${escapeHtml(existing ? existing.note : "")}</textarea></label>
-    <label class="inline-check"><input type="checkbox" class="mark-also-label"> Also record the pair as “Too similar” so re-runs keep them apart</label>
+    <label class="inline-check"><input type="checkbox" class="mark-also-label"> Also record the pair as “Too similar” for re-runs that use pair labels</label>
     <div class="mark-buttons">
       <button type="button" class="button small primary" data-mark-save>Save mark</button>
       ${existing ? `<button type="button" class="button small secondary" data-mark-status="${existing.status === "open" ? "resolved" : "open"}" data-mark-target="${escapeHtml(existing.mark_id)}">${existing.status === "open" ? "Mark resolved" : "Reopen"}</button>
@@ -918,20 +1021,6 @@ function renderMarkEditor(id, questions) {
       <span class="small muted-text" aria-live="polite" data-mark-status-text></span>
     </div>
   </div>`;
-}
-
-function renderMarksSummary() {
-  const open = state.marks.filter((mark) => mark.status === "open");
-  const resolved = state.marks.filter((mark) => mark.status === "resolved");
-  if (!open.length && !resolved.length) return "";
-  const row = (mark) => `<li class="${mark.status}">
-    <button type="button" class="link-button" data-mark-jump="${escapeHtml(mark.question_id)}">${escapeHtml(locationLabel(mark.question_id))}</button>
-    ${mark.other_id ? ` ↔ <button type="button" class="link-button" data-mark-jump="${escapeHtml(mark.other_id)}">${escapeHtml(locationLabel(mark.other_id))}</button>` : ""}
-    ${mark.note ? `<span class="mark-note-text">— ${escapeHtml(mark.note)}</span>` : ""}
-    ${mark.status === "resolved" ? '<em class="small muted-text">resolved</em>' : ""}
-  </li>`;
-  return `<div class="review-banner warn mark-summary"><strong>Marked possible conflicts: ${open.length} open${resolved.length ? `, ${resolved.length} resolved` : ""}</strong>
-    <ul>${[...open, ...resolved].map(row).join("")}</ul></div>`;
 }
 
 async function saveMark(editor, status) {
@@ -948,6 +1037,18 @@ async function saveMark(editor, status) {
     renderReview();
     scheduleAutosave();
   } catch (error) { setNotice(error.message, "error"); }
+}
+
+function restoreConcern(id) {
+  const item = state.concerns[id];
+  if (!item) return;
+  state.reviewPacket = item.packet;
+  state.concerns[id] = {
+    ...item,
+    status: item.status === "resolved" || item.kind === "note" ? "confirmed" : "unreviewed",
+    preference: item.status === "resolved" && Boolean(item.preference),
+  };
+  renderReview();
 }
 
 function handleMarkClick(event) {
@@ -985,6 +1086,11 @@ function handleMarkClick(event) {
 byId("packet-list").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", (event) => {
+  const restore = event.target.closest("[data-concern-restore]");
+  if (restore) {
+    restoreConcern(restore.dataset.concernRestore);
+    return;
+  }
   const button = event.target.closest("[data-concern-packet]");
   if (!button) return;
   const packet = Number(button.dataset.concernPacket);
@@ -992,7 +1098,19 @@ byId("review-summary").addEventListener("click", (event) => {
   state.reviewPacket = packet;
   renderReview();
 });
+byId("review-summary").addEventListener("change", (event) => {
+  const checkbox = event.target.closest("[data-history-preference]");
+  const item = checkbox && state.concerns[checkbox.dataset.historyPreference];
+  if (item && item.status === "resolved") {
+    item.preference = checkbox.checked;
+  }
+});
 byId("packet-list").addEventListener("click", (event) => {
+  const restore = event.target.closest("[data-concern-restore]");
+  if (restore) {
+    restoreConcern(restore.dataset.concernRestore);
+    return;
+  }
   const suggest = event.target.closest("[data-concern-suggest]");
   if (suggest) {
     const id = suggest.closest("[data-concern-id]").dataset.concernId;
@@ -1039,13 +1157,13 @@ byId("packet-list").addEventListener("click", (event) => {
     const status = button.dataset.concernStatus || item.status || "unreviewed";
     let preference = row.querySelector("[data-concern-preference]")?.checked || false;
     if (status === "confirmed" && item.status !== "confirmed" && (item.question_ids || []).length === 2 && !preference) {
-      preference = window.confirm("Use this confirmed pair as a preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
+      preference = window.confirm("Use this pair as an opt-in soft preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
     }
     if (status === "dismissed" || status === "unreviewed") preference = false;
     state.concerns[id] = {
       ...item, packet: state.reviewPacket,
       status, preference,
-      note: row.querySelector(".concern-note").value,
+      note: row.querySelector(".concern-note")?.value ?? item.note ?? "",
     };
     renderReview();
     return;
@@ -1057,7 +1175,7 @@ byId("packet-list").addEventListener("click", (event) => {
   if (!note) { setNotice("Enter an observation before adding it.", "error"); return; }
   if (second && (!first || first === second)) { setNotice("Choose two different questions, or leave the second question blank.", "error"); return; }
   const id = `note:${crypto.randomUUID()}`;
-  const preference = Boolean(second) && window.confirm("Use this confirmed pair as a preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
+  const preference = Boolean(second) && window.confirm("Use this pair as an opt-in soft preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
   state.concerns[id] = { id, packet: state.reviewPacket, kind: "note", reason: "", note, question_ids: [first, second].filter(Boolean), status: "confirmed", preference };
   renderReview();
 });

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from qtpp import cpsat_solver
+from qtpp.editorial_review import packet_reviews
 from qtpp.json_import import load_question_set
 from qtpp.model import (
     Bonus,
@@ -19,6 +20,10 @@ from qtpp.model import (
     Topic,
     Tossup,
 )
+from qtpp.scoring import PacketLayout
+from qtpp.similarity import build_similarity
+from qtpp.solving import PoolIndex
+from qtpp.template_json import template_from_dict
 from qtpp.time_place import detect_century
 from qtpp.web_app import WorkspaceServer
 from qtpp.workspace import Workspace, WorkspaceError
@@ -124,9 +129,120 @@ class WorkspaceTests(unittest.TestCase):
             "baseline_samples": 1,
         })
         suggestions = result["draft"]["packet_reviews"][0]["suggestions"]
-        self.assertTrue(any(item["kind"] == "subcategory" for item in suggestions))
+        self.assertFalse(any(item["kind"] == "subcategory" for item in suggestions))
         self.assertTrue(any(item["kind"] == "alternate" and "Poetry" in item["reason"] for item in suggestions))
         self.assertEqual(result["draft"]["report"]["hard_errors"], [])
+
+    def test_repeated_subcategory_reference_requires_enabled_separation_violation(self) -> None:
+        pool = tiny_pool()
+        questions = {question.metadata.id: question for question in (*pool.tossups, *pool.bonuses)}
+        index = PoolIndex.from_pool(pool)
+        scorer = build_similarity(pool)
+
+        without_separation = template_from_dict(tiny_template()).create_spec(1)
+        review = packet_reviews(
+            index, without_separation, [PacketLayout(("tu-1",), ("b-1",))], questions, scorer
+        )[0]
+        self.assertEqual(review["separation_references"], [])
+
+        category_separation = template_from_dict({
+            **tiny_template(),
+            "separation": {"window": 1, "by_category": True, "by_subcategory": False},
+        }).create_spec(1)
+        review = packet_reviews(
+            index, category_separation, [PacketLayout(("tu-1",), ("b-1",))], questions, scorer
+        )[0]
+        self.assertTrue(review["errors"])
+        self.assertEqual(review["separation_references"], [])
+
+        repeated_pool = replace(
+            pool,
+            bonuses=(replace(
+                pool.bonuses[0],
+                metadata=replace(
+                    pool.bonuses[0].metadata,
+                    topic=Topic("History", "World History"),
+                ),
+            ),),
+        )
+        repeated_questions = {
+            question.metadata.id: question
+            for question in (*repeated_pool.tossups, *repeated_pool.bonuses)
+        }
+        repeated_index = PoolIndex.from_pool(repeated_pool)
+        repeated_layout = [PacketLayout(("tu-1",), ("b-1",))]
+        repeated_scorer = build_similarity(repeated_pool)
+        review = packet_reviews(
+            repeated_index, without_separation, repeated_layout, repeated_questions, repeated_scorer
+        )[0]
+        self.assertEqual(review["separation_references"], [])
+        self.assertFalse(any(item["kind"] == "subcategory" for item in review["suggestions"]))
+
+        review = packet_reviews(
+            repeated_index, category_separation, repeated_layout, repeated_questions, repeated_scorer
+        )[0]
+        self.assertEqual(review["separation_references"][0]["error"], review["errors"][0])
+
+        subcategory_separation = template_from_dict({
+            **tiny_template(),
+            "separation": {"window": 1, "by_category": False, "by_subcategory": True},
+        }).create_spec(1)
+        review = packet_reviews(
+            repeated_index,
+            subcategory_separation,
+            repeated_layout,
+            repeated_questions,
+            repeated_scorer,
+        )[0]
+        self.assertEqual(len(review["separation_references"]), 1)
+        self.assertEqual(review["separation_references"][0]["question_ids"], ["tu-1", "b-1"])
+        self.assertEqual(review["separation_references"][0]["error"], review["errors"][0])
+
+    def test_repeated_subcategory_reference_obeys_separation_window(self) -> None:
+        pool = tiny_pool()
+        topics = (
+            ("History", "World History"),
+            ("Science", "Biology"),
+            ("Literature", "Poetry"),
+        )
+        tossups = tuple(
+            replace(
+                pool.tossups[0],
+                metadata=replace(pool.tossups[0].metadata, id=f"tu-{index}", topic=Topic(*topic)),
+            )
+            for index, topic in enumerate(topics, start=1)
+        )
+        bonus_topics = (
+            ("Geography", "World Regions"),
+            ("Art", "Music"),
+            ("History", "World History"),
+        )
+        bonuses = tuple(
+            replace(
+                pool.bonuses[0],
+                metadata=replace(pool.bonuses[0].metadata, id=f"b-{index}", topic=Topic(*topic)),
+            )
+            for index, topic in enumerate(bonus_topics, start=1)
+        )
+        pool = replace(pool, tossups=tossups, bonuses=bonuses)
+        questions = {question.metadata.id: question for question in (*tossups, *bonuses)}
+        index = PoolIndex.from_pool(pool)
+        layout = PacketLayout(("tu-1", "tu-2", "tu-3"), ("b-1", "b-2", "b-3"))
+        base_template = {
+            **tiny_template(),
+            "tossup_capacity": 3,
+            "bonus_capacity": 3,
+            "separation": {"window": 1, "by_category": False, "by_subcategory": True},
+        }
+        spec = template_from_dict(base_template).create_spec(1)
+        review = packet_reviews(index, spec, [layout], questions, build_similarity(pool))[0]
+        self.assertEqual(review["separation_references"], [])
+
+        base_template["separation"] = {"window": 2, "by_category": False, "by_subcategory": True}
+        spec = template_from_dict(base_template).create_spec(1)
+        review = packet_reviews(index, spec, [layout], questions, build_similarity(pool))[0]
+        self.assertEqual(len(review["separation_references"]), 1)
+        self.assertEqual(review["separation_references"][0]["question_ids"], ["tu-1", "b-3"])
 
     def test_suggestion_ids_distinguish_question_ids_containing_colons(self) -> None:
         pool = tiny_pool()
@@ -180,6 +296,53 @@ class WorkspaceTests(unittest.TestCase):
         reviewed = self.workspace.review(candidates[0]["layouts"])
         self.assertEqual(reviewed["draft"]["report"]["hard_errors"], [])
         self.assertFalse(any(first in packet["tossups"] + packet["bonuses"] and second in packet["tossups"] + packet["bonuses"] for packet in reviewed["draft"]["packets"]))
+
+    def test_alternate_subcategory_fixes_do_not_recreate_or_relocate_conflict(self) -> None:
+        for destination_tossup, destination_bonus, expect_candidates in (
+            (" poetry ", "POETRY", False),
+            ("poetry", None, False),
+            (None, None, True),
+        ):
+            with self.subTest(tossup=destination_tossup, bonus=destination_bonus):
+                pool = tiny_pool()
+                tossups = tuple(
+                    replace(pool.tossups[0], metadata=replace(
+                        pool.tossups[0].metadata, id=f"tu-{number}",
+                        topic=Topic("History", "World History", alternate),
+                    ))
+                    for number, alternate in ((1, "Poetry"), (2, destination_tossup))
+                )
+                bonuses = tuple(
+                    replace(pool.bonuses[0], metadata=replace(
+                        pool.bonuses[0].metadata, id=f"b-{number}",
+                        topic=Topic("History", "American History", alternate),
+                    ))
+                    for number, alternate in ((1, "Poetry"), (2, destination_bonus))
+                )
+                self.workspace._set_pool(replace(pool, tossups=tossups, bonuses=bonuses))
+                self.workspace.generate({
+                    "template": tiny_template(), "packet_count": 2,
+                    "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+                    "baseline_samples": 1,
+                })
+                original = [
+                    {"tossups": ["tu-1"], "bonuses": ["b-1"]},
+                    {"tossups": ["tu-2"], "bonuses": ["b-2"]},
+                ]
+                self.workspace.review(original)
+                suggestions = self.workspace.suggest_swaps({
+                    "first_id": "tu-1", "second_id": "b-1", "kind": "alternate",
+                })["suggestions"]
+                self.assertEqual(bool(suggestions), expect_candidates)
+                for candidate in suggestions:
+                    self.assertTrue(all(
+                        not any(item["kind"] == "alternate" for item in impact["new_suggestions"])
+                        for impact in candidate["impact"]
+                    ))
+                self.assertEqual(
+                    self.workspace.project()["draft_packets"][0]["tossups"][0]["question_id"],
+                    "tu-1",
+                )
 
     def test_preferred_cross_type_pair_influences_both_solvers_without_score_weights(self) -> None:
         pool = tiny_pool()

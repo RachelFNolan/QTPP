@@ -91,6 +91,16 @@ def separation_conflicts(
     return conflicts
 
 
+def separation_conflict_message(
+    tossup_position: int, bonus_position: int, separation: TossupBonusSeparation
+) -> str:
+    topic = "category" if separation.by_category else "subcategory"
+    return (
+        f"tossup {tossup_position} and bonus {bonus_position} share a {topic} "
+        f"within a window of {separation.window}"
+    )
+
+
 def validate_layouts(
     index: PoolIndex, spec: PacketBuildSpec, layouts: Sequence[PacketLayout]
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -125,11 +135,7 @@ def validate_layouts(
             for t, b in separation_conflicts(
                 layout.tossups, layout.bonuses, index.selector_of, spec.separation
             ):
-                errors.append(
-                    f"packet {number}: tossup {t} and bonus {b} share a "
-                    f"{'category' if spec.separation.by_category else 'subcategory'}"
-                    f" within a window of {spec.separation.window}"
-                )
+                errors.append(f"packet {number}: {separation_conflict_message(t, b, spec.separation)}")
     return tuple(errors), leftover_ids
 
 

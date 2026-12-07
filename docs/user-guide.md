@@ -118,42 +118,54 @@ validation, leftovers, and the selected draft's soft score. Revalidate edits
 before exporting.
 
 Start with **Check distribution** for packet sizes, category requirements,
-counts and any hard-rule violations. The review summary also reports set-wide
-violations and leftovers. Next, **Record concerns** presents possible repeated
-subcategories, alternate subcategories, text/topic connections, adjacent
-categories and matching tossup–bonus categories. The text/topic list contains
-up to five ranked pairs per packet; it does not detect every connection.
-Suggestions are prompts, not proof of an editorial problem.
+counts and hard-rule violations. The review summary also reports set-wide
+violations and leftovers. Next, **Review suggestions** presents alternate
+subcategories, up to five ranked text/topic pairs per packet, adjacent
+same-category questions, and matching tossup–bonus categories. These are
+prompts, not proof of an editorial problem, and the text/topic list does not
+detect every connection. Expand a question in a suggestion to inspect its full
+text and answer; bonus details include the lead-in, parts and answers.
 
-Confirm, dismiss, resolve or reopen a suggestion and add a note. You can also
-add an observation about a whole packet or link one or two of its questions.
-Recorded observations appear in an overview linking back to their packets.
-When confirming a pair, choose whether to use it as a soft preference in later
-drafts and suggested fixes; it does not become a hard rule. Approved pairs
-still together are reported after generation. You can change that choice on
-the concern. Review one or more packets before attempting fixes.
+Repeated-subcategory references appear only when that pair also violates an
+enabled tossup–bonus separation rule. The reference links to the authoritative
+hard-rule error under **Check distribution**; it has no separate concern status.
+A tossup and bonus sharing a subcategory is not an editorial concern by itself
+when the selected distribution allows it. Unreviewed prompts saved by older
+drafts are hidden; explicitly confirmed concerns remain available to the editor.
 
-For a linked pair, **Suggest a fix** previews up to three valid swaps or
-rearrangements. The draft changes only after you approve a swap; the app then
-revalidates it. Check the affected packets for new concerns and resolve the
-original concern yourself. Recalculate manual placement edits before asking
-for suggestions.
+For a generated suggestion, **Confirm concern** means you agree it is a real
+concern that remains open. **Not a concern** dismisses it from the active list;
+you can restore dismissed suggestions from their history. After addressing a
+confirmed concern, use **Mark resolved**; resolved items remain in the history
+overview and can be reopened. Add an editor note to a suggestion when useful.
+When confirming a pair, you may opt in to using it as a soft preference in
+later drafts and suggested fixes. This preference is not a hard rule, and
+approved pairs still together are reported after generation.
 
-Use the ⚑ button on a question to mark it as a possible conflict. A mark can
-optionally link a second question and carry a short note (up to 500
-characters). Marked questions show a badge, the packet picker shows how many
-marked questions each packet holds, and a list at the top of Review jumps to
-each one; marks can be edited, resolved, reopened, or removed. Marks follow
-the question when you move or reorder it, and are listed in Audit. They are
-editorial notes only: they do not change scores or hard-rule validation. When
-linking a second question, the picker lists each candidate by packet, TU
-(tossup) or B (bonus) number, category, and a short preview of its answer line.
-For a linked pair you can also tick "Also record the pair as Too similar" to save a
-pair label (source `review-mark`) that re-runs will use.
+Use **Editor notes and question marks** for your own observations. An editor
+note can describe a packet or link one or two questions. The ⚑ button opens a
+separate editor mark for a question, optionally linked to another question and
+with a short note (up to 500 characters). Marked questions show a badge, the
+packet picker shows mark counts, and the Review overview links to each mark.
+Marks can be edited, resolved, reopened or removed. They follow questions
+when moved or reordered, appear in Audit, and do not change scores or hard-rule
+validation. When linking another question, the picker shows its packet, TU
+(tossup) or B (bonus) number, category and answer preview. For a linked mark,
+“Also record the pair as Too similar” is a separate opt-in label used by
+re-runs; it is not the soft preference above.
 
-Marks are saved in `calibration/review_marks.jsonl`: IDs, notes, and
-timestamps only, no question text. The file is append-only and tracked in the
-repository, so review its changes before sharing or committing them.
+Review one or more packets before attempting fixes. For a linked pair,
+**Suggest a fix** previews up to three valid swaps or rearrangements. The draft
+changes only after you approve a swap; the app then revalidates it. Check the
+affected packets for new concerns and resolve the original concern yourself.
+For an alternate-subcategory concern, suggested swaps avoid replacing or
+relocating that same overlap. There may be no qualifying swap.
+Recalculate manual placement edits before asking for suggestions.
+
+Marks are saved in `calibration/review_marks.jsonl`: question IDs, notes,
+statuses, pool/reviewer metadata and timestamps, but no question text. The file
+is append-only and tracked in the repository, so review its changes before
+sharing or committing them.
 
 In **Audit**, check the build summary, remaining questions, adjacent tossups and bonuses,
 and likely-similar within-packet pairs. Free-form audit requests currently

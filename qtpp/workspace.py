@@ -16,7 +16,7 @@ from typing import Any, Mapping, Sequence
 from . import cpsat_solver
 from .build_spec import PacketBuildSpec
 from .document import FieldSelection
-from .editorial_review import packet_reviews
+from .editorial_review import alternate_subcategory_key, packet_reviews
 from .docx_export import export_packet_docx
 from .generation import GeneratedPackets, GenerationReport, generate_packets
 from .json_export import packet_filename, packet_stem, packet_to_dict
@@ -751,6 +751,10 @@ class Workspace:
                 )
             before = score_layouts(layouts, index.category_of, scorer, run.weights).total + preference_count(layouts)
             kind = request.get("kind")
+            questions = _questions_by_id(pool)
+            alternate = alternate_subcategory_key(questions[first].metadata.topic) if kind == "alternate" else None
+            if alternate != alternate_subcategory_key(questions[second].metadata.topic):
+                alternate = None
             candidates = []
             seen = set()
             for moving in (first, second):
@@ -763,6 +767,15 @@ class Workspace:
                         if replacement in (first, second):
                             continue
                         if destination != packet and index.selector_of[replacement] != selector:
+                            continue
+                        if alternate and (
+                            alternate_subcategory_key(questions[replacement].metadata.topic) == alternate
+                            or any(
+                                alternate_subcategory_key(questions[qid].metadata.topic) == alternate
+                                for qid in (*layout.tossups, *layout.bonuses)
+                                if qid != replacement
+                            )
+                        ):
                             continue
                         key = (moving, replacement)
                         if key in seen:
@@ -799,7 +812,6 @@ class Workspace:
                         })
             candidates.sort(key=lambda item: item["score_change"])
             selected = candidates[:3]
-            questions = _questions_by_id(pool)
             before_reviews = packet_reviews(index, run.spec, layouts, questions, run.base_scorer or run.scorer)
             for candidate in selected:
                 proposed = [

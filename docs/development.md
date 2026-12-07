@@ -7,7 +7,7 @@ This guide is for contributors working in the repository.
 - `qtpp/` — Python domain model, import/export, build rules, solvers, scoring,
   workspace orchestration, and browser UI.
 - `qtpp/web/` — browser assets (`index.html`, `app.js`, and `app.css`).
-- `tests/` — unit and integration tests for the Python package.
+- `tests/` — Python unit/integration tests and focused browser-UI logic tests.
 - `templates/` — reusable packet-build template JSON files.
 - `calibration/` — similarity fixtures, label data, and calibration utilities.
 - `utilities/` — standalone pool and benchmark utilities.
@@ -40,6 +40,12 @@ Run the Python test suite with:
 
 ```sh
 python3 -m unittest discover -s tests
+```
+
+For Review UI logic, Node.js provides a separate standard-library test runner:
+
+```sh
+node --test tests/test_review_ui.cjs
 ```
 
 For a focused change, invoke the relevant test module first, then run the full
