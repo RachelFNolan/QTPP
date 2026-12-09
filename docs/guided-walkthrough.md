@@ -25,8 +25,8 @@ your own pool. You do not need to prepare a CSV or template first.
 3. **Generate packets.** Press **Generate draft** to create one draft and
    open Review. Advanced options allow comparisons with other approaches.
 4. **Review and arrange packets.** Check distribution first, then review
-   suggestions and expand questions to inspect their text and answers. Confirm
-   concerns you want to address; dismiss prompts that are not concerns. Keep
+   suggestions; question text is shown inline. Keep concerns you want to
+   address; dismiss prompts that are not concerns. Keep
    your own observations and ⚑ question marks separate from generated
    suggestions. Move questions yourself or preview an optional swap, approve
    any change, then revalidate and recheck the affected packets.

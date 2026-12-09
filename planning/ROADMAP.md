@@ -14,7 +14,9 @@ Working notes on what to build next and what might be worth cutting. Items are j
 - **Distribution and concern review.** Review now shows packet-level
   distribution checks and suggested repeated subcategories, alternate
   subcategories, themes and matching tossup-bonus categories. Reviewers can
-  confirm, dismiss or resolve concerns, attach notes and preview valid swaps.
+  keep, dismiss or resolve concerns, attach notes and preview valid swaps.
+  Question text is shown inline and repeated pair reasons are merged into one
+  card.
 - **Soft pair preferences.** Confirmed linked concerns can be approved as soft
   preferences for later drafts and suggested fixes. The app reports approved
   pairs that remain together, but preferences are not hard constraints.

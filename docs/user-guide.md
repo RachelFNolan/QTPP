@@ -125,6 +125,11 @@ same-category questions, and matching tossup–bonus categories. These are
 prompts, not proof of an editorial problem, and the text/topic list does not
 detect every connection. Expand a question in a suggestion to inspect its full
 text and answer; bonus details include the lead-in, parts and answers.
+Question text is shown by default on suggestions, hard-rule references,
+dismissed items and the history overview; clear **Show question text** to
+collapse it. Each question pair appears once: when several reasons apply (for
+example an alternate subcategory and a text/topic match), one card lists them
+all and your choice applies to the whole pair.
 
 Repeated-subcategory references appear only when that pair also violates an
 enabled tossup–bonus separation rule. The reference links to the authoritative
@@ -133,10 +138,10 @@ A tossup and bonus sharing a subcategory is not an editorial concern by itself
 when the selected distribution allows it. Unreviewed prompts saved by older
 drafts are hidden; explicitly confirmed concerns remain available to the editor.
 
-For a generated suggestion, **Confirm concern** means you agree it is a real
-concern that remains open. **Not a concern** dismisses it from the active list;
+For a generated suggestion, **Keep as a concern** means you agree it is a real
+concern that remains open. **Dismiss** removes it from the active list;
 you can restore dismissed suggestions from their history. After addressing a
-confirmed concern, use **Mark resolved**; resolved items remain in the history
+kept concern, use **Resolved: I fixed this**; resolved items remain in the history
 overview and can be reopened. Add an editor note to a suggestion when useful.
 When confirming a pair, you may opt in to using it as a soft preference in
 later drafts and suggested fixes. This preference is not a hard rule, and
@@ -155,7 +160,8 @@ validation. When linking another question, the picker shows its packet, TU
 re-runs; it is not the soft preference above.
 
 Review one or more packets before attempting fixes. For a linked pair,
-**Suggest a fix** previews up to three valid swaps or rearrangements. The draft
+**Suggest swaps** previews up to three valid swaps or rearrangements,
+shown directly under that pair. The draft
 changes only after you approve a swap; the app then revalidates it. Check the
 affected packets for new concerns and resolve the original concern yourself.
 For an alternate-subcategory concern, suggested swaps avoid replacing or

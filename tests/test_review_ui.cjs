@@ -78,7 +78,7 @@ test("concern cards show expandable full question context and independent rule l
   }];
   h.context.renderReview();
   const html = h.byId("packet-list").innerHTML;
-  assert.match(html, /<details class="concern-question">/);
+  assert.match(html, /<details class="concern-question" open>/);
   assert.match(html, /Synthetic tossup/);
   assert.match(html, /Synthetic lead/);
   assert.match(html, /Synthetic part/);
@@ -108,7 +108,7 @@ test("unreviewed subcategory suggestions from older drafts are hidden", () => {
     ...oldSuggestion, id: "confirmed-subcategory", packet: 0, status: "confirmed",
   };
   h.context.renderReview();
-  assert.match(h.byId("packet-list").innerHTML, /Confirmed · still open/);
+  assert.match(h.byId("packet-list").innerHTML, /Kept as a concern · open/);
   assert.match(h.byId("review-summary").innerHTML, /Science \/ Physics/);
 });
 
@@ -167,4 +167,64 @@ test("editor notes keep pair-fix controls and opening a mark provides feedback",
   assert.match(html, /data-concern-id="n1"[\s\S]*?data-concern-suggest/);
   assert.match(html, /title="Editor mark form open"[^>]*aria-expanded="true"/);
   assert.match(html, /your own follow-up note, separate from generated suggestions/);
+});
+
+test("repeated pair reasons merge into one card and actions apply to every id", () => {
+  const h = reviewHarness();
+  const review = h.state.payload.draft.packet_reviews[0];
+  review.suggestions.push({ id: "s2", kind: "alternate", reason: "Both have alternate subcategory Law.", question_ids: ["b-1", "tu-1"] });
+  h.context.renderReview();
+  let html = h.byId("packet-list").innerHTML;
+  assert.equal((html.match(/data-concern-ids="s1,s2"/g) || []).length, 1);
+  assert.match(html, /Question pair · 2 reasons/);
+  assert.match(html, /Possible connection/);
+  assert.match(html, /alternate subcategory Law/);
+  assert.match(html, /Keep as a concern/);
+  assert.match(html, /Suggest swaps/);
+
+  const row = {
+    dataset: { concernId: "s1", concernIds: "s1,s2" },
+    querySelector(selector) { return selector === ".concern-note" ? { value: "Pair note" } : null; },
+  };
+  const confirm = { dataset: { concernStatus: "confirmed" }, closest() { return row; } };
+  h.context.window.confirm = () => false;
+  h.click("packet-list", "[data-concern-status], [data-concern-save]", confirm);
+  assert.deepEqual(["s1", "s2"].map((id) => h.state.concerns[id].status), ["confirmed", "confirmed"]);
+  assert.deepEqual(["s1", "s2"].map((id) => h.state.concerns[id].note), ["Pair note", "Pair note"]);
+
+  confirm.dataset.concernStatus = "dismissed";
+  h.click("packet-list", "[data-concern-status], [data-concern-save]", confirm);
+  html = h.byId("packet-list").innerHTML;
+  assert.match(html, /Dismissed suggestions \(1\)/);
+  h.click("packet-list", "[data-concern-restore]", { dataset: { concernRestore: "s1", concernIds: "s1,s2" } });
+  assert.deepEqual(["s1", "s2"].map((id) => h.state.concerns[id].status), ["unreviewed", "unreviewed"]);
+});
+
+test("question text can be collapsed with the page-level toggle", () => {
+  const h = reviewHarness();
+  h.context.renderReview();
+  assert.match(h.byId("packet-list").innerHTML, /data-question-text-toggle checked/);
+  h.byId("packet-list").handlers.change[0]({
+    target: { closest() { return { checked: false }; } },
+  });
+  const html = h.byId("packet-list").innerHTML;
+  assert.doesNotMatch(html, /<details class="concern-question" open>/);
+  assert.doesNotMatch(html, /data-question-text-toggle checked/);
+  assert.match(html, /Synthetic tossup/);
+});
+
+test("suggested swaps render under the pair they were requested for", () => {
+  const h = reviewHarness();
+  h.state.payload.draft.packet_reviews[0].suggestions.push(
+    { id: "s2", kind: "theme", reason: "Other pair", question_ids: ["tu-1", "tu-2"] },
+  );
+  h.state.payload.draft.questions.push({ id: "tu-2", type: "tossup", category: "History", subcategory: "World", question: "Second tossup", answer: "Second answer" });
+  h.state.layouts[0].tossups.push("tu-2");
+  h.state.swapPreview = { pair: "b-1|tu-1", suggestions: [], before: "" };
+  h.context.renderReview();
+  const html = h.byId("packet-list").innerHTML;
+  const preview = html.indexOf("Suggested swaps");
+  assert.equal((html.match(/Suggested swaps/g) || []).length, 1);
+  assert.ok(preview > html.indexOf('data-concern-id="s1"'));
+  assert.ok(preview < html.indexOf('data-concern-id="s2"'));
 });

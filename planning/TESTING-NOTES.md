@@ -9,7 +9,7 @@ Prioritized list of bugs, usability issues, and feature requests for QTPP.
 These address fundamental usability issues or significant missing features.
 
 ### 1. Review page needs better organization/interface
-- **Status:** New
+- **Status:** Done (Slice 1): question text is inline (page-level toggle), buttons relabeled with a status explainer. Subcategory-only conflicts were already limited to hard-rule references inside the separation window; "Alternate subcategory" cards are kept.
 - **Page:** Review page (Step 2: Record Concerns)
 - **Issue:** The workflow for recording/confirming/dismissing conflicts is confusing. Question text isn't visible when evaluating conflicts. Unclear button functions.
 - **Solution:**
@@ -100,6 +100,7 @@ These five items work together to improve the conflict-resolution workflow:
 - Build in incrementally if needed
 
 #### 7f. Combine repeated question-pair conflicts
+- **Status:** Done (Slice 1): one card per pair with a pair-level status.
 - Show each question pair once
 - List all applicable conflict reasons together
 - Reduce repetition and improve clarity

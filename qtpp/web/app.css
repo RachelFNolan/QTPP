@@ -46,6 +46,7 @@ button { cursor: pointer; }
 .concern-item .actions { margin-top: 8px; }
 .concern-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .concern-status { color: #647188; font-size: 10px; }
+.concern-reasons, .concern-explainer { margin: 6px 0; padding-left: 18px; font-size: 12px; }
 .concern-question { margin-top: 7px; border-top: 1px solid #edf0f4; padding-top: 6px; }
 .concern-question summary { color: #51617a; cursor: pointer; font-size: 11px; }
 .question-context { margin-top: 7px; border-radius: 6px; padding: 9px; background: #f7f9fc; }

@@ -44,9 +44,11 @@ context and decide whether they belong together.
 
 Review suggestions are generated prompts based on topic metadata, layout, and
 existing text/topic similarity. They are not proof of an editorial problem.
-Expand a suggestion to inspect the full question and answer. Confirming keeps a
-concern open; dismissing hides it from the active list but keeps it in history;
-resolving moves it to history after you address it. Repeated-subcategory
+Question text is shown on each suggestion (use **Show question text** to
+collapse it). A question pair appears once, listing every reason, and your
+choice applies to the whole pair. **Keep as a concern** keeps it open;
+**Dismiss** hides it from the active list but keeps it in history;
+**Resolved: I fixed this** moves it to history after you address it. Repeated-subcategory
 references appear only when an enabled tossup–bonus separation rule is
 violated, and link to the hard-rule error rather than creating a separate
 concern. A tossup and bonus sharing a subcategory is not a concern by itself
