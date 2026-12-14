@@ -94,6 +94,8 @@ h3 { margin: 0; font: 700 15px "Manrope", sans-serif; }
 .button.primary { color: #fff; background: var(--blue); box-shadow: 0 4px 10px rgba(40,105,216,.15); }
 .button.primary:hover { background: var(--blue-dark); transform: translateY(-1px); }
 .button.secondary { color: #33445f; border-color: #d6deea; background: #fff; }
+.button.danger { color: #9b1c1c; border-color: #e3b4b4; }
+.swap-delta { white-space: nowrap; }
 .button.secondary:hover { border-color: #aebdd2; background: #f7f9fc; }
 .button.small { padding: 7px 10px; font-size: 11px; }
 .button.full { width: 100%; margin-top: 16px; }

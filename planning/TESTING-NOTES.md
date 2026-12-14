@@ -80,14 +80,17 @@ These address fundamental usability issues or significant missing features.
 These five items work together to improve the conflict-resolution workflow:
 
 #### 7a. Show soft-score change for suggested swaps
+- **Status:** Done (Slice 2).
 - Display score delta (Δ) alongside each suggested swap
 - Help users understand impact of each option
 
 #### 7b. Show more swap suggestions
+- **Status:** Done (Slice 2).
 - Add "Show more" button to reveal additional suggestions
 - Current limit may hide useful alternatives
 
 #### 7c. Find questions for manual swaps
+- **Status:** Done (Slice 2).
 - When no swaps suggested, quickly list other questions in same/alternate subcategory
 - Help users find manual swap candidates
 
@@ -96,6 +99,7 @@ These five items work together to improve the conflict-resolution workflow:
 - Clearer drag-and-drop or selection interface
 
 #### 7e. Add Undo Swap
+- **Status:** Done (Slice 2).
 - Capability to reverse recent swaps
 - Build in incrementally if needed
 
@@ -106,12 +110,14 @@ These five items work together to improve the conflict-resolution workflow:
 - Reduce repetition and improve clarity
 
 #### 7g. Rescore after resolving conflicts
+- **Status:** Done (Slice 2).
 - Rescore after each conflict resolution
 - Show before-and-after score values
 - Help user see impact of their fixes
 - Note: Recalculation already updates soft score; review integration with workflow
 
 #### 7h. Prioritize within-packet fixes for category clustering
+- **Status:** Done (Slice 2).
 - When suggesting swaps for category clustering issues
 - Prefer swaps within the same packet (simpler)
 - Better UX than cross-packet swaps

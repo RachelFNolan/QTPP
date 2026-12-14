@@ -297,6 +297,28 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(reviewed["draft"]["report"]["hard_errors"], [])
         self.assertFalse(any(first in packet["tossups"] + packet["bonuses"] and second in packet["tossups"] + packet["bonuses"] for packet in reviewed["draft"]["packets"]))
 
+    def test_swap_suggestions_report_total_limit_and_manual_candidates(self) -> None:
+        pool = tiny_pool()
+        extra_tu = replace(pool.tossups[0], metadata=replace(pool.tossups[0].metadata, id="tu-2"))
+        extra_b = replace(pool.bonuses[0], metadata=replace(pool.bonuses[0].metadata, id="b-2"))
+        self.workspace._set_pool(replace(pool, tossups=(*pool.tossups, extra_tu), bonuses=(*pool.bonuses, extra_b)))
+        result = self.workspace.generate({
+            "template": tiny_template(), "packet_count": 2,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        first = result["draft"]["packets"][0]["tossups"][0]
+        second = result["draft"]["packets"][0]["bonuses"][0]
+        one = self.workspace.suggest_swaps({"first_id": first, "second_id": second, "limit": 1})
+        self.assertEqual(len(one["suggestions"]), 1)
+        self.assertGreaterEqual(one["total"], 1)
+        self.assertIn("before_score", one)
+        self.assertEqual({item["moving"] for item in one["manual_candidates"]}, {first, second})
+        for entry in one["manual_candidates"]:
+            self.assertTrue(all(item["id"] not in (first, second) for item in entry["candidates"]))
+        with self.assertRaises(WorkspaceError):
+            self.workspace.suggest_swaps({"first_id": first, "second_id": second, "limit": 0})
+
     def test_alternate_subcategory_fixes_do_not_recreate_or_relocate_conflict(self) -> None:
         for destination_tossup, destination_bonus, expect_candidates in (
             (" poetry ", "POETRY", False),

@@ -28,7 +28,8 @@ your own pool. You do not need to prepare a CSV or template first.
    suggestions; question text is shown inline. Keep concerns you want to
    address; dismiss prompts that are not concerns. Keep
    your own observations and ⚑ question marks separate from generated
-   suggestions. Move questions yourself or preview an optional swap, approve
+   suggestions. Move questions yourself or preview an optional swap (with its score
+   change), approve
    any change, then revalidate and recheck the affected packets.
 5. **Investigate packet composition.** In Audit, ask a composition question
    and inspect the evidence and likely conflicts. Similarity flags are review

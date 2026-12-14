@@ -696,6 +696,7 @@ function renderReview() {
         }).join("")}
       </select>
     </label>
+    ${renderLastSwap()}
     ${renderDistribution(review)}
     ${renderConcerns(packetIndex, review, questions)}
     ${renderEditorNotes(packetIndex, questions)}
@@ -915,6 +916,7 @@ function renderEditorNotes(packetIndex, questions) {
     </div>
     <label>Observation <input id="concern-new-note" maxlength="500" placeholder="What should be reviewed?"></label>
     <button type="button" class="button secondary small" id="concern-add">Add editor note</button>
+    <button type="button" class="button secondary small danger" data-reset-notes>Reset all notes and concerns…</button>
   </article>`;
 }
 
@@ -943,20 +945,41 @@ function renderSwapPreview(questions, key = null) {
   const shown = state.swapPreview.pair === key;
   if (key !== null ? !shown : state.swapPreviewPlaced) return "";
   if (key !== null) state.swapPreviewPlaced = true;
-  const { suggestions } = state.swapPreview;
+  const { suggestions, total = suggestions.length, manual_candidates: manual = [] } = state.swapPreview;
+  const packetName = (number) => state.payload.draft.packets[number - 1]?.name || `Packet ${number}`;
+  const scoreText = (change) => change < 0 ? `improves the soft score by ${Math.abs(change).toFixed(2)}`
+    : change > 0 ? `worsens the soft score by ${change.toFixed(2)}` : "leaves the soft score unchanged";
+  const manualRows = manual.map((entry) => entry.candidates.length ? `<li>Instead of ${escapeHtml(locationLabel(entry.moving))}, consider swapping it by hand with:
+    <ul>${entry.candidates.map((item) => `<li>${item.packet ? escapeHtml(locationLabel(item.id)) : "Unassigned"} · ${escapeHtml(answerPreview(questions[item.id]))} <span class="muted-text">(${escapeHtml(item.reason)})</span></li>`).join("")}</ul>
+    ${entry.total > entry.candidates.length ? `<span class="small muted-text">${entry.total - entry.candidates.length} more not shown.</span>` : ""}</li>` : "").join("");
+  const more = total > suggestions.length && suggestions.length < 20
+    ? `<button type="button" class="button secondary small" data-swap-more>Show more (${Math.min(total, 20) - suggestions.length} more)</button>` : "";
   return `<div class="review-banner"><strong>Suggested swaps</strong>
-    <p>These pass the current hard rules. Review both affected packets for new concerns; nothing changes until you apply a swap.</p>
+    ${suggestions.length ? "<p>These pass the current hard rules, best soft score first. A lower soft score is better. Review the affected packets for new concerns; nothing changes until you apply a swap.</p>" : ""}
     ${suggestions.length ? `<ul>${suggestions.map((item, index) => `<li>
       Swap ${escapeHtml(locationLabel(item.moving))} (${escapeHtml(answerPreview(questions[item.moving]))})
       with ${escapeHtml(locationLabel(item.replacement))} (${escapeHtml(answerPreview(questions[item.replacement]))}).
+      <span class="small muted-text">${item.from_packet === item.to_packet ? `Within ${escapeHtml(packetName(item.from_packet))}` : `Moves between ${escapeHtml(packetName(item.from_packet))} and ${escapeHtml(packetName(item.to_packet))}`}.</span>
+      <strong class="swap-delta">Soft score change ${item.score_change > 0 ? "+" : ""}${Number(item.score_change).toFixed(2)}</strong> <span class="small muted-text">(${scoreText(item.score_change)})</span>
       ${item.impact.map((impact) => {
-        const name = state.payload.draft.packets[impact.packet - 1]?.name || `Packet ${impact.packet}`;
+        const name = packetName(impact.packet);
         const recorded = Object.values(state.concerns).filter((concern) => concern.packet === impact.packet - 1 && ["confirmed", "unreviewed"].includes(concern.status));
         return `<p><strong>${escapeHtml(name)}:</strong> ${recorded.length} recorded open concern(s); ${impact.new_suggestions.length} newly suggested concern(s).
           ${recorded.slice(0, 3).map((concern) => `<br>Recorded: ${escapeHtml(concern.note || concern.reason || "Concern")}`).join("")}
           ${impact.new_suggestions.slice(0, 3).map((concern) => `<br>New prompt: ${escapeHtml(concern.reason)}`).join("")}</p>`;
       }).join("")}
-      <button type="button" class="button secondary small" data-apply-swap="${index}">Apply this swap</button></li>`).join("")}</ul>` : "<p>No valid swap was found for this pair.</p>"}</div>`;
+      <button type="button" class="button secondary small" data-apply-swap="${index}">Apply this swap</button></li>`).join("")}</ul>${more}`
+      : `<p>No valid automatic swap was found for this pair.${manualRows ? " These other questions are only candidates for moving by hand; they are not checked against the hard rules, so recalculate after any move." : ""}</p>${manualRows ? `<ul>${manualRows}</ul>` : ""}`}</div>`;
+}
+
+function renderLastSwap() {
+  const swap = state.lastSwap;
+  if (!swap || state.dirty || swap.after !== JSON.stringify(state.layouts)) return "";
+  const now = Number(state.payload.draft.report.score.total);
+  const change = now - swap.beforeScore;
+  return `<div class="review-banner good last-swap"><strong>Swap applied.</strong>
+    Soft score ${swap.beforeScore.toFixed(2)} → ${now.toFixed(2)} (${change > 0 ? "+" : ""}${change.toFixed(2)}; lower is better). Recheck the affected packets for new concerns.
+    <button type="button" class="button secondary small" data-undo-swap>Undo swap</button></div>`;
 }
 
 // Escape everything, then restore only the <b>, <i> and <u> tags used in question text.
@@ -1099,6 +1122,37 @@ async function saveMark(editor, status) {
   } catch (error) { setNotice(error.message, "error"); }
 }
 
+// Clears every concern status, editor note and ⚑ mark so nothing returns after a reload.
+async function resetReviewNotes(button) {
+  const marks = state.marks.filter((mark) => mark.status !== "removed");
+  const count = Object.keys(state.concerns).length;
+  if (!window.confirm(`Permanently reset ${count} recorded concern(s) and note(s) and remove ${marks.length} ⚑ mark(s) in all packets? This cannot be undone and nothing will be restored when you reload.`)) return;
+  setBusy(button, true, "Resetting…");
+  try {
+    for (const mark of marks) state.marks = (await api("/api/mark", { mark_id: mark.mark_id, status: "removed" })).marks;
+    state.concerns = {};
+    state.markEditor = null;
+    renderReview();
+    await flushAutosave();
+    setNotice("All notes, concerns and marks were reset.", "success");
+  } catch (error) {
+    renderReview();
+    scheduleAutosave();
+    setNotice(`Could not finish resetting: ${error.message}. Changes may not survive a reload; try resetting again.`, "error");
+  } finally { setBusy(button, false); }
+}
+
+function requestSwaps(button, request, pair) {
+  const before = JSON.stringify(state.layouts);
+  setBusy(button, true, "Finding swaps…");
+  api("/api/suggest-swaps", request).then((result) => {
+    if (before !== JSON.stringify(state.layouts)) throw new Error("Placements changed; request suggestions again.");
+    state.swapPreview = { ...result, before, pair, request };
+    renderReview();
+  }).catch((error) => setNotice(error.message, "error"))
+    .finally(() => setBusy(button, false));
+}
+
 function restoreConcern(ids) {
   const items = ids.filter((id) => state.concerns[id]);
   if (!items.length) return;
@@ -1187,17 +1241,31 @@ byId("packet-list").addEventListener("click", (event) => {
     const members = (row.dataset.concernIds || row.dataset.concernId).split(",").map(concernItem).filter(Boolean);
     const item = members.find((member) => member.kind === "alternate") || members[0];
     if (!item || state.dirty) return;
-    const before = JSON.stringify(state.layouts);
-    setBusy(suggest, true, "Finding swaps…");
-    api("/api/suggest-swaps", {
+    requestSwaps(suggest, {
       first_id: item.question_ids[0], second_id: item.question_ids[1], kind: item.kind,
       preferred_pairs: Object.values(state.concerns).filter((entry) => entry.preference && entry.question_ids?.length === 2).map((entry) => entry.question_ids),
-    }).then((result) => {
-      if (before !== JSON.stringify(state.layouts)) throw new Error("Placements changed; request suggestions again.");
-      state.swapPreview = { ...result, before, pair: pairKey(item.question_ids) };
-      renderReview();
+      limit: 3,
+    }, pairKey(item.question_ids));
+    return;
+  }
+  const more = event.target.closest("[data-swap-more]");
+  if (more && state.swapPreview && !state.dirty) {
+    const { request, pair } = state.swapPreview;
+    requestSwaps(more, { ...request, limit: Math.min(20, request.limit + 5) }, pair);
+    return;
+  }
+  const reset = event.target.closest("[data-reset-notes]");
+  if (reset) { resetReviewNotes(reset); return; }
+  const undo = event.target.closest("[data-undo-swap]");
+  if (undo && state.lastSwap) {
+    const swap = state.lastSwap;
+    setBusy(undo, true, "Undoing…");
+    api("/api/review", { packets: swap.beforeLayouts }).then((payload) => {
+      state.lastSwap = null;
+      updateRunState(payload);
+      setNotice("Swap undone and distribution revalidated.", "success");
     }).catch((error) => setNotice(error.message, "error"))
-      .finally(() => setBusy(suggest, false));
+      .finally(() => setBusy(undo, false));
     return;
   }
   const apply = event.target.closest("[data-apply-swap]");
@@ -1211,8 +1279,12 @@ byId("packet-list").addEventListener("click", (event) => {
     if (!window.confirm("Apply this swap and revalidate the draft? Review the affected packets for new concerns.")) return;
     state.applyingSwap = true;
     setBusy(apply, true, "Applying…");
+    const beforeLayouts = JSON.parse(preview.before);
+    const beforeScore = Number(state.payload.draft.report.score.total);
     api("/api/review", { packets: candidate.layouts }).then((payload) => {
       updateRunState(payload);
+      state.lastSwap = { beforeLayouts, beforeScore, after: JSON.stringify(state.layouts) };
+      renderReview();
       setNotice("Swap applied and distribution revalidated. Recheck the affected packets.", "success");
     }).catch((error) => setNotice(error.message, "error"))
       .finally(() => { state.applyingSwap = false; setBusy(apply, false); });
@@ -2387,15 +2459,28 @@ function saveAutosave() {
       const revision = autosaveRevision;
       await projectStore("readwrite", await projectSnapshot());
       autosaveSavedRevision = revision;
+      return { error: null };
     } catch (error) {
       if (error instanceof SnapshotChangedError) autosavePending = true;
       else setNotice(`Could not save this project locally: ${error.message}`, "error");
+      return { error };
     } finally {
       autosaveInFlight = null;
       if (autosavePending) { autosavePending = false; scheduleAutosave(); }
     }
   })();
   return autosaveInFlight;
+}
+
+async function flushAutosave() {
+  if (!state.autosaveReady || !state.pool) throw new Error("Local project saving is not ready");
+  scheduleAutosave();
+  const revision = autosaveRevision;
+  window.clearTimeout(autosaveTimer);
+  while (autosaveSavedRevision < revision) {
+    const result = await saveAutosave();
+    if (result.error && !(result.error instanceof SnapshotChangedError)) throw result.error;
+  }
 }
 
 async function restoreProject(project) {

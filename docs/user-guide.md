@@ -161,12 +161,27 @@ re-runs; it is not the soft preference above.
 
 Review one or more packets before attempting fixes. For a linked pair,
 **Suggest swaps** previews up to three valid swaps or rearrangements,
-shown directly under that pair. The draft
-changes only after you approve a swap; the app then revalidates it. Check the
-affected packets for new concerns and resolve the original concern yourself.
-For an alternate-subcategory concern, suggested swaps avoid replacing or
-relocating that same overlap. There may be no qualifying swap.
-Recalculate manual placement edits before asking for suggestions.
+shown directly under that pair, best soft score first. Each shows the soft
+score change it would cause (lower is better) and whether it stays within the
+packet. **Show more** lists up to 20. For category clustering, rearrangements
+within the same packet are listed before swaps across packets. The draft
+changes only after you approve a swap; the app then revalidates it, shows the
+soft score before and after, and offers **Undo swap** while the placements are
+unchanged. Check the affected packets for new concerns and resolve the original
+concern yourself. For an alternate-subcategory concern, suggested swaps avoid
+replacing or relocating that same overlap. When no valid swap exists, the
+preview lists other questions in the same or alternate subcategory (unassigned
+ones first) as candidates for a manual move; these are not checked against the
+hard rules, so recalculate after moving one. Recalculate manual placement edits
+before asking for suggestions.
+
+To start review notes over, use **Reset all notes and concerns…** under
+**Editor notes and question marks**. After confirmation it clears every
+concern status, editor note and ⚑ mark in all packets (marks are recorded as
+removed in `calibration/review_marks.jsonl`) and overwrites the local autosave,
+so nothing returns when you reload. It cannot be undone. If the local save
+fails, an error warns that changes may not survive a reload; retry the reset
+before reloading. Previously downloaded project files are not changed.
 
 Marks are saved in `calibration/review_marks.jsonl`: question IDs, notes,
 statuses, pool/reviewer metadata and timestamps, but no question text. The file

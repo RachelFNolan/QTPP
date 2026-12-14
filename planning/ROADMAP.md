@@ -16,7 +16,9 @@ Working notes on what to build next and what might be worth cutting. Items are j
   subcategories, themes and matching tossup-bonus categories. Reviewers can
   keep, dismiss or resolve concerns, attach notes and preview valid swaps.
   Question text is shown inline and repeated pair reasons are merged into one
-  card.
+  card. Swap previews show score changes, can list more results or manual
+  candidates, report before/after scores and support undo; review notes can be
+  reset completely.
 - **Soft pair preferences.** Confirmed linked concerns can be approved as soft
   preferences for later drafts and suggested fixes. The app reports approved
   pairs that remain together, but preferences are not hard constraints.

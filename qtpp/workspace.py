@@ -750,6 +750,9 @@ class Workspace:
                     [set((*item.tossups, *item.bonuses)) for item in items]
                 )
             before = score_layouts(layouts, index.category_of, scorer, run.weights).total + preference_count(layouts)
+            limit = request.get("limit", 3)
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+                raise WorkspaceError("limit must be a whole number from 1 to 20.")
             kind = request.get("kind")
             questions = _questions_by_id(pool)
             alternate = alternate_subcategory_key(questions[first].metadata.topic) if kind == "alternate" else None
@@ -810,8 +813,12 @@ class Workspace:
                             "from_packet": packet + 1, "to_packet": destination + 1,
                             "score_change": round(after - before, 3), "layouts": copies,
                         })
-            candidates.sort(key=lambda item: item["score_change"])
-            selected = candidates[:3]
+            if kind == "arrangement":
+                # Within-packet reorderings are simpler for the editor than cross-packet swaps.
+                candidates.sort(key=lambda item: (item["from_packet"] != item["to_packet"], item["score_change"]))
+            else:
+                candidates.sort(key=lambda item: item["score_change"])
+            selected = candidates[:limit]
             before_reviews = packet_reviews(index, run.spec, layouts, questions, run.base_scorer or run.scorer)
             for candidate in selected:
                 proposed = [
@@ -825,7 +832,14 @@ class Workspace:
                     old = {item["id"] for item in before_reviews[number]["suggestions"]}
                     new = [item for item in after_reviews[number]["suggestions"] if item["id"] not in old]
                     candidate["impact"].append({"packet": number + 1, "new_suggestions": new})
-            return {"suggestions": selected}
+            return {
+                "suggestions": selected,
+                "total": len(candidates),
+                "before_score": round(before, 3),
+                "manual_candidates": _manual_swap_candidates(
+                    (first, second), layouts, pool, index, questions,
+                ),
+            }
 
     def audit(self, request: str = "") -> dict[str, Any]:
         with self._lock:
@@ -1425,6 +1439,41 @@ def _questions_by_id(pool: QuestionSet) -> dict[str, Tossup | Bonus]:
         question.metadata.id: question
         for question in (*pool.tossups, *pool.bonuses)
     }
+
+
+def _manual_swap_candidates(
+    pair: Sequence[str],
+    layouts: Sequence[PacketLayout],
+    pool: QuestionSet,
+    index: PoolIndex,
+    questions: Mapping[str, Any],
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Other same-type questions in the same or alternate subcategory, for hand swaps."""
+    located: dict[str, int] = {}
+    for number, layout in enumerate(layouts, start=1):
+        for question_id in (*layout.tossups, *layout.bonuses):
+            located[question_id] = number
+    result = []
+    for moving in pair:
+        selector = index.selector_of[moving]
+        alternate = alternate_subcategory_key(questions[moving].metadata.topic)
+        found = []
+        for question_id in index.selector_of:
+            if question_id in pair or index.selector_of[question_id].question_type != selector.question_type:
+                continue
+            same = index.selector_of[question_id] == selector
+            other = alternate and alternate_subcategory_key(questions[question_id].metadata.topic) == alternate
+            if same or other:
+                found.append({
+                    "id": question_id,
+                    "reason": "same subcategory" if same else "alternate subcategory",
+                    "packet": located.get(question_id),
+                })
+        # Unassigned questions first: they swap in without disturbing another packet.
+        found.sort(key=lambda item: (item["packet"] is not None, item["reason"] != "same subcategory"))
+        result.append({"moving": moving, "candidates": found[:limit], "total": len(found)})
+    return result
 
 
 def _layouts_from_question_set(question_set: QuestionSet) -> list[PacketLayout]:
