@@ -14,7 +14,7 @@ from .build_spec import (
 )
 from .feasibility import check_pool_feasibility
 from .model import QuestionSet
-from .scoring import CachedScorer, PacketLayout, SoftWeights
+from .scoring import CachedScorer, PacketLayout, ScoreScales, SoftWeights
 from .similarity import PairScorer
 from .solving import (
     InfeasibleError,
@@ -44,6 +44,7 @@ def solve_cpsat(
     preferred_pairs: Sequence[tuple[str, str]] = (),
     workers: int = 1,
     separate: Iterable[tuple[str, str]] = (),
+    scales: ScoreScales = ScoreScales(),
 ) -> SolverResult:
     """OR-Tools CP-SAT solver.
 
@@ -229,7 +230,9 @@ def solve_cpsat(
     )[:top_pairs]
     penalties = []
     for score, a, b in pair_scores:
-        weight = round(score * weights.same_packet * PENALTY_SCALE)
+        weight = round(
+            score * weights.same_packet / scales.same_packet * PENALTY_SCALE
+        )
         if weight <= 0:
             continue
         for p in packets:
@@ -264,6 +267,7 @@ def solve_cpsat(
             optimize_order(
                 PacketLayout(tossups, bonuses), index.category_of, scorer, weights, rng,
                 separation=spec.separation, selector_of=index.selector_of,
+                scales=scales,
             )
         )
     return finish_result(
@@ -280,4 +284,5 @@ def solve_cpsat(
             "objective": solver.ObjectiveValue() / PENALTY_SCALE,
             "bound": solver.BestObjectiveBound() / PENALTY_SCALE,
         },
+        scales,
     )

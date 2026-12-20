@@ -7,7 +7,9 @@ import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import cast
+from urllib.error import URLError
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 from .workspace import Workspace, WorkspaceError
 
@@ -173,13 +175,40 @@ class WorkspaceServer(ThreadingHTTPServer):
         self.workspace = workspace or Workspace()
 
 
+def qtpp_server_at_port(port: int) -> bool:
+    """Return whether a loopback HTTP server appears to be this QTPP workspace."""
+    if not 1 <= port <= 65535:
+        return False
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/", timeout=0.25) as response:
+            body = response.read(65536).decode("utf-8", errors="replace")
+            return "QTPP Packet Workshop" in body
+    except (OSError, URLError):
+        return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the local QTPP packet-building workspace.")
     parser.add_argument("--port", type=int, default=8765, help="Local HTTP port (default: 8765)")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
-    server = WorkspaceServer(args.port)
+    try:
+        server = WorkspaceServer(args.port)
+    except OSError as error:
+        alternative_port = args.port + 1 if args.port < 65535 else args.port - 1
+        if qtpp_server_at_port(args.port):
+            print(
+                f"Warning: port {args.port} is already serving QTPP. "
+                "It may be a stale server running old code."
+            )
+        else:
+            print(f"Error: port {args.port} is already in use.")
+        print(
+            f"Stop the existing process, or start this workspace on another port "
+            f"with `python3 -m qtpp.web_app --port {alternative_port}`."
+        )
+        parser.exit(1, str(error) + "\n")
     print(f"QTPP workspace is available at http://127.0.0.1:{server.server_port}")
     try:
         server.serve_forever()

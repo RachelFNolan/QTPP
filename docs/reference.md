@@ -172,8 +172,12 @@ embedding experiments are described in the
 
 `SoftWeights` control the soft penalties for adjacent same-category tossups and bonuses,
 similar questions in one packet, and similar questions near each other in the
-ordered tossup or bonus sequence. Read [the scoring guide](./scoring.md)
-before comparing raw scores from different scorers.
+ordered tossup or bonus sequence. In the browser workspace, each term is
+divided by its random-layout mean before the weight is applied. Direct Python
+scoring and solver calls use unit divisors unless explicit `ScoreScales` are
+provided; `generate_packets(..., scales=ScoreScales(...))` applies chosen
+divisors consistently to optimization and reported scores. Read
+[the scoring guide](./scoring.md) for the formula and interpretation.
 
 The `solve_baseline` solver uses a random hard-rule-valid construction
 followed by swap local search. `solve_cpsat` requires OR-Tools, installed via

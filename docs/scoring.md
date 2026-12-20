@@ -10,9 +10,9 @@ For all packets in a layout, the default total is:
 
 $$
 \mathrm{Score}
-= 1 \cdot A
-+ 1 \cdot P
-+ 3 \cdot N
+= 1 \cdot \frac{A}{\mu_A}
++ 1 \cdot \frac{P}{\mu_P}
++ 3 \cdot \frac{N}{\mu_N}
 $$
 
 where:
@@ -25,26 +25,32 @@ where:
 - \(N\) is the nearby-order penalty. Within each packet's tossup sequence and
   bonus sequence, it sums pair similarity divided by the pair's distance for
   pairs up to three positions apart.
+- \(\mu_A\), \(\mu_P\), and \(\mu_N\) are the respective term means over the
+  sampled random layouts that satisfy the same hard rules. Each term is divided
+  by its own mean before its weight is applied. If a term's sampled mean is
+  zero, its divisor is 1, avoiding division by zero.
 
 For example, if a pair has similarity \(0.6\) and the questions are two
 positions apart in the same tossup or bonus sequence, this pair contributes
-\(0.6\) to \(P\) and \(0.6 / 2\) to \(N\). With the default nearby weight of
-three, its contribution to the total is \(0.6 + 3(0.3) = 1.5\), not counting
-any other pairs or adjacency penalties. The same-packet term includes
-tossup-bonus pairs; the nearby term only compares questions within the same
-type's ordered sequence.
+\(0.6\) to the raw \(P\) term and \(0.3\) to raw \(N\). Its normalized
+contribution is \(0.6/\mu_P + 3(0.3/\mu_N)\), not counting any other pairs or
+adjacency penalties. The same-packet term includes tossup-bonus pairs; the
+nearby term only compares questions within the same type's ordered sequence.
 
-The weights and nearby window can be changed. The defaults are defined by
+The weights and nearby window can be changed. Since each raw term is divided
+by its random-layout mean, a weight expresses that term's relative importance
+instead of mixing counts and similarity sums with different scales. A zero
+weight disables its term. The defaults are defined by
 [`SoftWeights`](../qtpp/scoring.py), and the score is calculated by
 [`score_packet`](../qtpp/scoring.py).
 
 On the Compare page, the **Adjacent category** weight multiplies the count of
-adjacent same-category pairs, **Same-packet similarity** multiplies the
-pairwise-similarity sum across all questions in a packet, and **Nearby
-similarity** multiplies the distance-adjusted pair similarity within each
-ordered tossup or bonus sequence. **Nearby window** sets the maximum distance
-used for that last term. A weight of 0 disables its term. These preferences do
-not change hard-rule validation.
+adjacent same-category pairs after normalization, **Same-packet similarity**
+multiplies the normalized pairwise-similarity sum across all questions in a
+packet, and **Nearby similarity** multiplies the normalized distance-adjusted
+pair similarity within each ordered tossup or bonus sequence. **Nearby window**
+sets the maximum distance used for that last term. These preferences do not
+change hard-rule validation.
 
 ## Pairwise similarity
 
@@ -103,12 +109,11 @@ ordinary similarity calculation and is not included in the displayed
 soft-score breakdown or random-baseline comparison. Approved pairs still
 together are listed in the draft report.
 
-Raw penalties depend on the scorer and its scale, so raw scores from different
-scorers are not directly comparable. The workspace also compares each build
-with random layouts that obey the same hard rules, scored with the same
-scorer. With multiple scorers selected, its “referee” value is the average
-improvement over those random baselines; solvers do not directly optimize
-that average.
+The per-term normalization makes each scorer's random-layout mean approximately
+one unit per active term at weight 1. The workspace also reports improvement
+over random layouts that obey the same hard rules, scored with the same scorer.
+With multiple scorers selected, its “referee” value is the average improvement
+over those random baselines; solvers do not directly optimize that average.
 
 Similarity is a ranking signal, not a judgment that questions are duplicates
 or that players will necessarily find them confusing. Review the generated

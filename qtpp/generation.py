@@ -7,7 +7,7 @@ from .baseline_solver import solve_baseline
 from .build_spec import PacketBuildSpec
 from .cpsat_solver import solve_cpsat
 from .model import Packet, QuestionPlacement, QuestionSet
-from .scoring import SoftScore, SoftWeights
+from .scoring import ScoreScales, SoftScore, SoftWeights
 from .similarity import PairScorer
 from .solving import InfeasibleError, SolverResult
 
@@ -73,6 +73,7 @@ def generate_packets(
     solver: Literal["baseline", "cpsat"] = "baseline",
     seed: int = 0,
     packet_names: Sequence[str] | None = None,
+    scales: ScoreScales = ScoreScales(),
     **solver_options: object,
 ) -> GeneratedPackets:
     """Solve and materialize a draft; the same seed and inputs reproduce the same draft.
@@ -80,9 +81,13 @@ def generate_packets(
     Raises InfeasibleError when the hard rules cannot be met.
     """
     if solver == "baseline":
-        result = solve_baseline(pool, spec, scorer, weights, seed=seed, **solver_options)
+        result = solve_baseline(
+            pool, spec, scorer, weights, seed=seed, scales=scales, **solver_options
+        )
     elif solver == "cpsat":
-        result = solve_cpsat(pool, spec, scorer, weights, seed=seed, **solver_options)
+        result = solve_cpsat(
+            pool, spec, scorer, weights, seed=seed, scales=scales, **solver_options
+        )
     else:
         raise ValueError(f"unknown solver {solver!r}")
     question_set = build_question_set(pool, result, packet_names)

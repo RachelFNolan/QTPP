@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from statistics import fmean
 
-from qtpp import SoftWeights, load_question_pool_csv
+from qtpp import ScoreScales, SoftWeights, load_question_pool_csv
 from qtpp.baseline_stats import (
     BaselineStat,
     baseline_stats,
     normalize,
+    random_term_scales,
     sample_random_layouts,
 )
 from qtpp.generation import generate_packets
 from qtpp.model import QuestionSet
+from qtpp.scoring import score_layouts
 from qtpp.similarity import SimilarityWeights, build_similarity
+from qtpp.solving import PoolIndex
 from qtpp.template_json import load_template
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +62,39 @@ class RandomBaselineTests(unittest.TestCase):
         stats = baseline_stats(self.pool, first, {"s": self.scorer})["s"]
         built = generate_packets(self.pool, self.spec, self.scorer, SoftWeights(), seed=3)
         self.assertGreater(stats.improvement(built.report.score.total), 0.0)
+
+    def test_term_scales_match_random_means_and_normalized_baseline(self) -> None:
+        weights = SoftWeights()
+        samples = sample_random_layouts(self.pool, self.spec, 5, seed=3)
+        scales = random_term_scales(
+            self.pool, samples, {"s": self.scorer}, weights.window
+        )
+        category_of = PoolIndex.from_pool(self.pool).category_of
+        unit_scores = [
+            score_layouts(
+                layouts,
+                category_of,
+                self.scorer,
+                SoftWeights(1.0, 1.0, 1.0, weights.window),
+            )
+            for layouts in samples
+        ]
+        for term in ("adjacent_category", "same_packet", "nearby"):
+            mean = fmean(getattr(score, term) for score in unit_scores)
+            self.assertAlmostEqual(
+                getattr(scales["s"], term),
+                mean if mean > 1e-12 else 1.0,
+            )
+
+        stats = baseline_stats(
+            self.pool, samples, {"s": self.scorer}, weights, scales
+        )
+        normalized_mean = fmean(
+            score_layouts(layouts, category_of, self.scorer, weights, scales["s"]).total
+            for layouts in samples
+        )
+        self.assertAlmostEqual(stats["s"].mean, normalized_mean)
+        self.assertIsInstance(scales["s"], ScoreScales)
 
 
 if __name__ == "__main__":

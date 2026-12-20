@@ -18,7 +18,14 @@ from .baseline_solver import solve_baseline
 from .build_spec import PacketBuildSpec
 from .model import QuestionSet
 from .baseline_stats import sample_random_layouts
-from .scoring import CachedScorer, PacketLayout, SoftScore, SoftWeights, score_layouts
+from .scoring import (
+    CachedScorer,
+    PacketLayout,
+    ScoreScales,
+    SoftScore,
+    SoftWeights,
+    score_layouts,
+)
 from .similarity import PairScorer
 from .solving import PoolIndex
 
@@ -78,6 +85,7 @@ def sweep_weights(
     *,
     seed: int = 0,
     factors: Sequence[float] = DEFAULT_FACTORS,
+    scales: ScoreScales | None = None,
 ) -> dict[str, object]:
     """Re-run the baseline solver with each weight scaled by each factor."""
     factors = tuple(dict.fromkeys(float(factor) for factor in factors))
@@ -87,13 +95,22 @@ def sweep_weights(
         raise ValueError(f"Multipliers must be between 0 and {MAX_FACTOR:g}.")
     index = PoolIndex.from_pool(pool)
     unit = SoftWeights(1.0, 1.0, 1.0, weights.window)
+    if scales is None:
+        means = _term_means(
+            pool, spec, scorer, index.category_of, weights.window, 30, seed
+        )
+        scales = _scales_from_means(means)
 
     def build(candidate: SoftWeights) -> tuple[PacketLayout, ...]:
-        return solve_baseline(pool, spec, scorer, candidate, seed=seed).layouts
+        return solve_baseline(
+            pool, spec, scorer, candidate, seed=seed, scales=scales
+        ).layouts
 
     def measure(layouts: Sequence[PacketLayout]) -> tuple[dict[str, float], float]:
-        raw = score_layouts(layouts, index.category_of, scorer, unit)
-        return _raw(raw), score_layouts(layouts, index.category_of, scorer, weights).total
+        raw = score_layouts(layouts, index.category_of, scorer, unit, scales)
+        return _raw(raw), score_layouts(
+            layouts, index.category_of, scorer, weights, scales
+        ).total
 
     current = build(weights)
     current_raw, current_total = measure(current)
@@ -143,6 +160,7 @@ def sweep_weights(
     return {
         "weights": {term: getattr(weights, term) for term in TERMS} | {"window": weights.window},
         "current": {"raw": current_raw, "weighted_total": current_total},
+        "term_scales": asdict(scales),
         "scale": scale,
         "rows": [asdict(row) for row in rows],
         "insensitive": insensitive,
@@ -209,6 +227,13 @@ def _term_means(
     return {term: fmean(raw[term] for raw in raws) for term in TERMS}
 
 
+def _scales_from_means(means: Mapping[str, float]) -> ScoreScales:
+    return ScoreScales(**{
+        term: means[term] if means[term] > 1e-12 else 1.0
+        for term in TERMS
+    })
+
+
 def _quality(
     layouts: Sequence[PacketLayout],
     category_of: Mapping[str, str],
@@ -238,6 +263,7 @@ def tune_weights(
     holdout: int = 3,
     samples: int = 30,
     time_limit: float = 120.0,
+    scales: Mapping[str, ScoreScales] | None = None,
 ) -> dict[str, object]:
     """Pick soft weights by building at many candidates and scoring on a fixed yardstick.
 
@@ -266,6 +292,11 @@ def tune_weights(
         key: _term_means(pool, spec, cached[key], category_of, weights.window, samples, seed)
         for key in scorers
     }
+    scales_by_scorer = {
+        key: scales[key] if scales is not None and key in scales
+        else _scales_from_means(means[key])
+        for key in scorers
+    }
     builds = 0
 
     def evaluate(vector: Sequence[float], run_seed: int) -> float:
@@ -273,7 +304,14 @@ def tune_weights(
         candidate = _with_vector(weights.window, vector)
         values = []
         for key, scorer in cached.items():
-            layouts = solve_baseline(pool, spec, scorer, candidate, seed=run_seed).layouts
+            layouts = solve_baseline(
+                pool,
+                spec,
+                scorer,
+                candidate,
+                seed=run_seed,
+                scales=scales_by_scorer[key],
+            ).layouts
             builds += 1
             values.append(_quality(layouts, category_of, scorer, means[key], weights.window))
         return fmean(values)

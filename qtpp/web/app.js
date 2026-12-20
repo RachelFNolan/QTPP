@@ -9,6 +9,7 @@ const state = {
   template: null,
   dirty: false,
   reviewPacket: 0,
+  reviewTab: "distribution",
   demo: false,
   demoStage: 0,
   selectedFile: null,
@@ -35,7 +36,7 @@ const titles = {
 const demoStages = [
   ["configure", "Choose a ready-to-use template and packet count."],
   ["compare", "Generate a draft. Advanced options allow you to compare alternatives."],
-  ["review", "Check distribution and record concerns before making changes."],
+  ["review", "Use Distribution Check, review auto-detected conflicts, then arrange packets."],
   ["audit", "Ask a composition question and review the evidence and likely conflicts."],
   ["export", "Download the reviewed packet files."],
 ];
@@ -114,6 +115,7 @@ function showView(view, { focus = true } = {}) {
 
 function poolLoaded(pool, source = "") {
   state.pool = pool;
+  state.reviewTab = "distribution";
   state.poolSource = source;
   byId("pool-pill").textContent = `${pool.tossup_count} tossups · ${pool.bonus_count} bonuses`;
   byId("pool-pill").className = "pill good";
@@ -569,7 +571,7 @@ function percentBetter(value) {
   return `${points >= 0 ? "" : "−"}${Math.abs(points).toFixed(1)}%`;
 }
 
-// Higher is better for the ranking value; "own" falls back to negated raw penalty.
+// Higher is better for the ranking value; penalties use per-term random-baseline scales.
 function rankingValue(run, yardstick) {
   if (yardstick === "referee") return run.normalized.referee;
   if (yardstick === "own") return -Number(comparisonScore(run, "own").total);
@@ -589,7 +591,6 @@ function renderComparison() {
   const valid = (value) => ["referee", "own"].includes(value) || yardsticks.some((item) => item.id === value);
   if (!state.yardstick || !valid(state.yardstick)) state.yardstick = "referee";
   const yardstick = state.yardstick;
-  const comparable = !(yardstick === "own" && multiScorer);
   const scored = runs.map((run) => ({ run, score: comparisonScore(run, yardstick), value: rankingValue(run, yardstick) }));
   const bestValue = Math.max(...scored.map((item) => item.value));
   const ranked = [...scored].sort((a, b) => b.value - a.value);
@@ -601,27 +602,25 @@ function renderComparison() {
   explainer.innerHTML = `
     <h3>How to read these results</h3>
     <ul class="small">
-      <li><strong>Penalty (lower is better)</strong>${helpTip("The total soft penalty: adjacent same-category pairs, pair similarity within a packet, and pair similarity between nearby questions, each multiplied by its weight. Raw values depend on the scorer.")} adds three parts: adjacent same-category tossups, similarity within a packet, and similarity between nearby questions (weighted as set above). Its units depend on the similarity scorer.</li>
+      <li><strong>Penalty (lower is better)</strong>${helpTip("Each raw term is divided by its mean on random layouts that obey the same hard rules, then multiplied by its weight. Weights therefore express relative importance; zero disables a term.")} adds three parts: adjacent same-category pairs, similarity within a packet, and similarity between nearby questions. Each is normalized to its scorer's random-layout mean before applying the weight.</li>
       <li><strong>% better than random (higher is better)</strong>${helpTip("Compares this penalty with random layouts that obey the same hard rules and use the same scorer. 0% matches the random baseline; 100% is a zero penalty. This normalized value can be compared across scorers.")} compares the penalty with ${samples} random layouts that obey the same hard rules, scored by the same scorer. 0% is no better than random, 100% is a zero penalty. Because it is relative to each scorer's own baseline, it is comparable across scorers.</li>
       <li><strong>Referee${helpTip("Average of the percentage better than random across selected scorers. No solver optimizes this average directly.")}:</strong> the average % better than random across all selected scorers. No solver optimizes it directly, so it avoids favoring the scorer a build was tuned for. ${multiScorer ? "Choose a single scorer below to rank by it instead." : "With one scorer selected it equals that scorer's % better than random."}</li>
       <li>Hard rules are enforced regardless of score. Equal results are all marked best. Random baselines use the seed and ${samples} samples; more samples give a steadier baseline.</li>
     </ul>
-    <div class="field-row yardstick-row"><label for="yardstick">Rank builds by ${helpTip("Choose the measure used to order build results. Referee averages normalized improvements across selected scorers; a single scorer uses that scorer's normalized improvement; own penalty uses raw values and is not comparable across scorers.")}</label>
+    <div class="field-row yardstick-row"><label for="yardstick">Rank builds by ${helpTip("Choose the measure used to order build results. Referee averages improvement over random across selected scorers; a single scorer uses that scorer's improvement; normalized penalty compares the weighted terms directly.")}</label>
       <select id="yardstick">
         <option value="referee" ${yardstick === "referee" ? "selected" : ""}>Referee: average % better than random</option>
         ${multiScorer ? yardsticks.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === yardstick ? "selected" : ""}>${escapeHtml(item.name)} only</option>`).join("") : ""}
-        <option value="own" ${yardstick === "own" ? "selected" : ""}>Each build's own penalty (not comparable across scorers)</option>
+        <option value="own" ${yardstick === "own" ? "selected" : ""}>Each build's normalized penalty</option>
       </select></div>`;
 
-  const header = !comparable
-    ? '<div class="review-banner warn">Each penalty below uses a different scorer, so “best” is only meaningful among builds that share a scorer. Switch to the referee for a fair comparison.</div>'
-    : yardstick === "own"
+  const header = yardstick === "own"
       ? `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong> with penalty ${Number(ranked[0].score.total).toFixed(2)}.</div>`
       : `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong>, ${percentBetter(bestValue)} better than random on ${escapeHtml(yardstickName)}.</div>`;
 
   host.innerHTML = header + scored.map(({ run, score, value }) => {
     const selected = run.index === state.payload.selected_run;
-    const isBest = comparable && Math.abs(value - bestValue) < 1e-9 && runs.length > 1;
+    const isBest = Math.abs(value - bestValue) < 1e-9 && runs.length > 1;
     const rank = ranked.findIndex((item) => item.run === run) + 1;
     const gap = (bestValue - value) * 100;
     const penaltyLabel = yardstick === "referee" || yardstick === "own" ? `${run.similarity} penalty` : "penalty";
@@ -632,12 +631,12 @@ function renderComparison() {
       <div class="score-pair">
         ${yardstick === "own" ? "" : `<div class="score-block"><div class="score">${percentBetter(value)}</div><small>better than random · ${heading}${helpTip("Normalized improvement over a random baseline using the same hard rules and scorer. Higher is better; the referee averages this value over selected scorers.")}</small>
           ${runs.length > 1 ? `<div class="rank">${isBest ? "Best of " + runs.length : `${gap.toFixed(1)} points behind best · rank ${rank} of ${runs.length}`}</div>` : ""}</div>`}
-        <div class="score-block"><div class="score">${Number(score.total).toFixed(2)}</div><small>${escapeHtml(penaltyLabel)} · lower is better${helpTip("Sum of the weighted adjacency, same-packet similarity, and nearby similarity terms. It is a soft preference, not a hard-rule check.")}</small></div>
+        <div class="score-block"><div class="score">${Number(score.total).toFixed(2)}</div><small>${escapeHtml(penaltyLabel)} · lower is better${helpTip("Sum of the normalized, weighted adjacency, same-packet similarity, and nearby similarity terms. It is a soft preference, not a hard-rule check.")}</small></div>
       </div>
       <div class="score-detail">
-        <span>Adjacency${helpTip("Weighted count of adjacent tossup or bonus pairs in the same broad category within a packet.")}<br>${Number(score.adjacent_category).toFixed(2)}</span>
-        <span>Same packet${helpTip("Weighted sum of pairwise similarity for all questions in each packet, including tossup-bonus pairs.", "tip-left")}<br>${Number(score.same_packet).toFixed(2)}</span>
-        <span>Nearby${helpTip("Weighted similarity between questions within the nearby window, divided by their distance. Tossups and bonuses are evaluated separately.", "tip-left")}<br>${Number(score.nearby).toFixed(2)}</span>
+        <span>Adjacency${helpTip("Normalized, weighted count of adjacent tossup or bonus pairs in the same broad category within a packet.")}<br>${Number(score.adjacent_category).toFixed(2)}</span>
+        <span>Same packet${helpTip("Normalized, weighted pairwise similarity for all questions in each packet, including tossup-bonus pairs.", "tip-left")}<br>${Number(score.same_packet).toFixed(2)}</span>
+        <span>Nearby${helpTip("Normalized, weighted similarity between questions within the nearby window, divided by their distance. Tossups and bonuses are evaluated separately.", "tip-left")}<br>${Number(score.nearby).toFixed(2)}</span>
       </div>
       <p class="result-meta">${Number(run.seconds).toFixed(2)}s · seed ${run.seed} · ${run.leftover_count} leftover</p>
       <button class="button secondary small" data-select-run="${run.index}" ${selected ? "disabled" : ""}>${selected ? "Selected for review" : "Review this result"}</button>
@@ -687,6 +686,7 @@ function renderReview() {
   const packetIndex = state.reviewPacket;
   const packet = packets[packetIndex];
   const review = state.payload.draft.packet_reviews[packetIndex];
+  if (!REVIEW_TABS.includes(state.reviewTab)) state.reviewTab = "distribution";
   host.innerHTML = `
     <label class="packet-picker">Packet
       <select id="review-packet" data-review-packet aria-label="Packet to review">
@@ -697,20 +697,81 @@ function renderReview() {
       </select>
     </label>
     ${renderLastSwap()}
-    ${renderDistribution(review)}
-    ${renderConcerns(packetIndex, review, questions)}
-    ${renderEditorNotes(packetIndex, questions)}
-    ${renderSwapPreview(questions)}
-    <article class="packet-card">
-      <header class="packet-header">
-        <strong>${escapeHtml(packet.name)}</strong>
-        <span>${state.layouts[packetIndex].tossups.length} tossups · ${state.layouts[packetIndex].bonuses.length} bonuses</span>
-      </header>
-      <div class="packet-body">
-        ${renderPacketRows(state.layouts[packetIndex], packetIndex, questions)}
+    <div class="review-tabs" role="tablist" aria-label="Review sections">
+      <button type="button" id="review-tab-distribution" role="tab" data-review-tab="distribution" aria-controls="review-panel-distribution">Distribution Check</button>
+      <button type="button" id="review-tab-conflicts" role="tab" data-review-tab="conflicts" aria-controls="review-panel-conflicts">Review potential auto-detected conflicts</button>
+      <button type="button" id="review-tab-manual" role="tab" data-review-tab="manual" aria-controls="review-panel-manual">Manual packet ordering and review</button>
+    </div>
+    <section id="review-panel-distribution" role="tabpanel" aria-labelledby="review-tab-distribution" tabindex="0">
+      ${renderDistribution(review)}
+    </section>
+    <section id="review-panel-conflicts" role="tabpanel" aria-labelledby="review-tab-conflicts" tabindex="0">
+      ${renderConcerns(packetIndex, review, questions)}
+      <div id="review-notes-slot-conflicts">
+        <div id="review-shared-notes">${renderEditorNotes(packetIndex, questions)}${renderSwapPreview(questions)}</div>
       </div>
-    </article>`;
+    </section>
+    <section id="review-panel-manual" role="tabpanel" aria-labelledby="review-tab-manual" tabindex="0">
+      <div id="review-notes-slot-manual"></div>
+      <article class="packet-card">
+        <header class="packet-header">
+          <strong>${escapeHtml(packet.name)}</strong>
+          <span>${state.layouts[packetIndex].tossups.length} tossups · ${state.layouts[packetIndex].bonuses.length} bonuses</span>
+        </header>
+        <div class="packet-body">
+          ${renderPacketRows(state.layouts[packetIndex], packetIndex, questions)}
+        </div>
+      </article>
+    </section>`;
+  setReviewTab(state.reviewTab);
 }
+
+const REVIEW_TABS = ["distribution", "conflicts", "manual"];
+
+function setReviewTab(tab, focus = false) {
+  if (!REVIEW_TABS.includes(tab)) return;
+  state.reviewTab = tab;
+  for (const name of REVIEW_TABS) {
+    const active = name === tab;
+    const button = byId(`review-tab-${name}`);
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+    byId(`review-panel-${name}`).hidden = !active;
+  }
+  if (tab !== "distribution") {
+    byId(`review-notes-slot-${tab}`).appendChild(byId("review-shared-notes"));
+  }
+  if (focus) byId(`review-tab-${tab}`).focus();
+}
+
+byId("packet-list").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-review-tab]");
+  if (tab) setReviewTab(tab.dataset.reviewTab);
+  const reference = event.target.closest("[data-distribution-reference]");
+  if (reference) {
+    event.preventDefault();
+    setReviewTab("distribution");
+    const target = byId(reference.dataset.distributionReference);
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    }
+  }
+});
+
+byId("packet-list").addEventListener("keydown", (event) => {
+  const tab = event.target.closest("[data-review-tab]");
+  if (!tab) return;
+  const index = REVIEW_TABS.indexOf(tab.dataset.reviewTab);
+  let next;
+  if (event.key === "ArrowRight") next = (index + 1) % REVIEW_TABS.length;
+  else if (event.key === "ArrowLeft") next = (index + REVIEW_TABS.length - 1) % REVIEW_TABS.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = REVIEW_TABS.length - 1;
+  else return;
+  event.preventDefault();
+  setReviewTab(REVIEW_TABS[next], true);
+});
 
 function isUnreviewedSubcategorySuggestion(item) {
   return item.kind === "subcategory" && (!item.status || item.status === "unreviewed");
@@ -759,12 +820,12 @@ function renderConcernsOverview() {
   const history = items.filter((item) => ["dismissed", "resolved"].includes(item.status));
   const describe = (item) => item.note || item.reasons.join(" ") || (item.kind === "note" ? "Editor note" : "Suggested concern");
   return `<div class="review-banner concern-overview"><strong>Recorded concerns across packets: ${active.length} active${history.length ? ` · ${history.length} in history` : ""}</strong>
-    ${active.length ? `<ul>${active.map((item) => `<li><button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
+    ${active.length ? `<ul>${active.map((item) => `<li><button type="button" class="link-button" data-concern-packet="${item.packet}" data-concern-tab="${item.kind === "note" ? "manual" : "conflicts"}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
       · ${escapeHtml(concernStatusLabel(item.status))} — ${escapeHtml(describe(item))}
       ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}</li>`).join("")}</ul>` : '<p>No recorded concerns are active.</p>'}
     ${history.length ? `<details><summary>Resolved and dismissed history (${history.length})</summary><ul>
       ${history.map((item) => `<li data-concern-id="${escapeHtml(item.id)}" data-concern-ids="${escapeHtml(item.ids.join(","))}">
-        <button type="button" class="link-button" data-concern-packet="${item.packet}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
+        <button type="button" class="link-button" data-concern-packet="${item.packet}" data-concern-tab="${item.kind === "note" ? "manual" : "conflicts"}">${escapeHtml(packets[item.packet]?.name || `Packet ${item.packet + 1}`)}</button>
         · ${escapeHtml(concernStatusLabel(item.status))} — ${escapeHtml(describe(item))}
         <button type="button" class="button secondary small" data-concern-restore="${escapeHtml(item.id)}" data-concern-ids="${escapeHtml(item.ids.join(","))}">${item.status === "dismissed" ? "Restore" : "Reopen"}</button>
         ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
@@ -811,17 +872,17 @@ function renderDistribution(review) {
   const referenceByError = new Map((review.separation_references || []).map((item) => [item.error, item]));
   const errors = review.errors.map((error) => {
     const reference = referenceByError.get(error);
-    const anchor = reference ? ` id="${escapeHtml(reference.anchor)}"` : "";
+    const anchor = reference ? ` id="${escapeHtml(reference.anchor)}" tabindex="-1"` : "";
     return `<li${anchor}>${escapeHtml(error)}</li>`;
   }).join("");
-  return `<article class="card"><h3>1. Check distribution</h3>
+  return `<article class="card"><h3>Distribution Check</h3>
     <p>${review.tossups.actual} / ${review.tossups.required} tossups · ${review.bonuses.actual} / ${review.bonuses.required} bonuses</p>
-    ${state.dirty ? '<p class="review-banner warn">Placements have changed. Recalculate to update this check and the suggestions below.</p>' : ""}
+    ${state.dirty ? '<p class="review-banner warn">Placements have changed. Recalculate to update this check and the potential conflicts.</p>' : ""}
     ${review.errors.length ? `<ul>${errors}</ul>` : '<p>Packet-level hard rules pass.</p>'}
     ${quotas ? `<details><summary>Category requirements and counts</summary><ul>${quotas}</ul></details>` : ""}
     ${patterns ? `<details><summary>Additional distribution requirements</summary><ul>${patterns}</ul></details>` : ""}
     ${composition ? `<details><summary>All category and subcategory counts</summary><ul>${composition}</ul></details>` : ""}
-    <p class="small muted-text">Set-wide rules and leftovers are reported above. Editorial suggestions below are not hard-rule violations.</p></article>`;
+    <p class="small muted-text">Set-wide rules and leftovers are reported above. Editorial suggestions are not hard-rule violations.</p></article>`;
 }
 
 function renderConcerns(packetIndex, review, questions) {
@@ -876,9 +937,9 @@ function renderConcerns(packetIndex, review, questions) {
       <div class="concern-title"><strong>Repeated subcategory · hard-rule reference</strong><span class="concern-status">Not a separate concern</span></div>
       <p>${escapeHtml(item.reason)} This pair also violates an enabled tossup–bonus separation rule.</p>
       ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
-      <a class="link-button" href="#${escapeHtml(item.anchor)}">See the authoritative error in Check distribution</a>
+      <a class="link-button" href="#${escapeHtml(item.anchor)}" data-distribution-reference="${escapeHtml(item.anchor)}">See the authoritative error in Distribution Check</a>
     </li>`).join("");
-  return `<article class="card"><h3>2. Review suggestions</h3>
+  return `<article class="card"><h3>Review potential auto-detected conflicts</h3>
     <p class="small muted-text">These generated prompts are not proof of an editorial problem. Each question pair appears once, with every reason listed; your choice applies to the whole pair.</p>
     <ul class="small muted-text concern-explainer">
       <li><b>Not reviewed:</b> nothing decided yet.</li>
@@ -888,7 +949,7 @@ function renderConcerns(packetIndex, review, questions) {
     </ul>
     <label class="inline-check"><input type="checkbox" data-question-text-toggle ${questionTextExpanded() ? "checked" : ""}> Show question text</label>
     ${references ? `<h4>Hard-rule references</h4><ul class="concern-list">${references}</ul>` : ""}
-    ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No active suggestions for this packet. Hard-rule violations, if any, remain listed under Check distribution.</p>'}
+    ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No active suggestions for this packet. Hard-rule violations, if any, remain listed under Distribution Check.</p>'}
     ${dismissed}</article>`;
 }
 
@@ -907,8 +968,12 @@ function renderEditorNotes(packetIndex, questions) {
   </li>`).join("");
   const choices = [...state.layouts[packetIndex].tossups, ...state.layouts[packetIndex].bonuses]
     .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(`${locationLabel(id)} · ${answerPreview(questions[id])}`)}</option>`).join("");
+  const markEditor = state.markEditor ? renderMarkEditor(state.markEditor.questionId, questions) : "";
   return `<article class="card editor-notes-card"><h3>Editor notes and question marks</h3>
     <p class="small muted-text">Use an editor note for your own observation, or use ⚑ on a question to flag it for follow-up. These are separate from generated suggestions. Only an explicitly selected pair preference or label can influence later drafts; neither changes hard-rule validation.</p>
+    <label>Question to mark <select id="mark-question"><option value="">Choose a question</option>${choices}</select></label>
+    <button type="button" class="button secondary small" data-mark-select-open>Add or edit question mark</button>
+    ${markEditor}
     ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No editor notes for this packet yet.</p>'}
     <div class="field-grid two">
       <label>First question (optional) <select id="concern-first"><option value="">Packet-level note</option>${choices}</select></label>
@@ -1007,8 +1072,7 @@ function renderQuestionCell(id, index, type, packetIndex, questions) {
   const badge = touching.length
     ? `<span class="mark-badge" title="${escapeHtml(touching.map((mark) => mark.note).filter(Boolean).join(" · ") || "Marked as a possible conflict")}">⚑ Possible conflict</span>`
     : "";
-  const editor = editing ? renderMarkEditor(id, questions) : "";
-  return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}"><div class="question-row">
+  return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}" tabindex="-1"><div class="question-row">
       <span class="question-number">${String(index + 1).padStart(2, "0")}</span>
       <div class="question-main">
         <span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${badge}
@@ -1023,7 +1087,7 @@ function renderQuestionCell(id, index, type, packetIndex, questions) {
           ${state.payload.draft.packets.map((packet, destination) => destination === packetIndex ? "" : `<option value="${destination}">${escapeHtml(packet.name)}</option>`).join("")}
         </select>
       </div>
-    </div>${editor}</div>`;
+    </div></div>`;
 }
 
 function questionLocations() {
@@ -1157,6 +1221,7 @@ function restoreConcern(ids) {
   const items = ids.filter((id) => state.concerns[id]);
   if (!items.length) return;
   state.reviewPacket = state.concerns[items[0]].packet;
+  state.reviewTab = state.concerns[items[0]].kind === "note" ? "manual" : "conflicts";
   for (const id of items) {
     const item = state.concerns[id];
     state.concerns[id] = {
@@ -1170,9 +1235,17 @@ function restoreConcern(ids) {
 
 function handleMarkClick(event) {
   const open = event.target.closest("[data-mark-open]");
-  if (open) {
-    state.markEditor = state.markEditor && state.markEditor.questionId === open.dataset.markOpen ? null : { questionId: open.dataset.markOpen };
+  const selectOpen = event.target.closest("[data-mark-select-open]");
+  if (open || selectOpen) {
+    const questionId = open ? open.dataset.markOpen : byId("mark-question").value;
+    if (!questionId) {
+      setNotice("Choose a question to mark.", "error");
+      return;
+    }
+    state.markEditor = state.markEditor && state.markEditor.questionId === questionId ? null : { questionId };
     renderReview();
+    const editor = document.querySelector("[data-mark-editor]");
+    if (editor) editor.scrollIntoView({ block: "nearest" });
     return;
   }
   const jump = event.target.closest("[data-mark-jump]");
@@ -1180,9 +1253,11 @@ function handleMarkClick(event) {
     const place = state.locations[jump.dataset.markJump];
     if (!place) return;
     state.reviewPacket = place.packet;
+    state.reviewTab = "manual";
     renderReview();
     const cell = [...document.querySelectorAll("[data-qid]")].find((item) => item.dataset.qid === jump.dataset.markJump);
     if (cell) {
+      cell.focus({ preventScroll: true });
       cell.scrollIntoView({ block: "center" });
       cell.classList.add("mark-flash");
     }
@@ -1213,6 +1288,7 @@ byId("review-summary").addEventListener("click", (event) => {
   const packet = Number(button.dataset.concernPacket);
   if (packet < 0 || packet >= state.layouts.length) return;
   state.reviewPacket = packet;
+  state.reviewTab = button.dataset.concernTab || "conflicts";
   renderReview();
 });
 byId("review-summary").addEventListener("change", (event) => {
@@ -1855,6 +1931,7 @@ byId("run-build").addEventListener("click", async (event) => {
     });
     state.templateDirty = false;
     state.yardstick = null;
+    state.reviewTab = "distribution";
     updateRunState(result);
     showView(result.runs.length === 1 ? "review" : "compare");
     setNotice(`Generated ${result.runs.length} comparable build${result.runs.length === 1 ? "" : "s"}.`, "success");
@@ -1967,11 +2044,11 @@ function renderSweep(result) {
     ? `<div class="review-banner good"><strong>No visible effect:</strong> ${result.insensitive.map((term) => termNames[term]).join(", ")} — changing ${result.insensitive.length === 1 ? "this weight" : "these weights"} did not change the packets, so tuning ${result.insensitive.length === 1 ? "it" : "them"} is not worth the effort for this pool.</div>`
     : "";
   byId("sweep-results").innerHTML = `${quiet}
-    <h4>Size of each term at your current weights (${escapeHtml(result.similarity)}) ${helpTip("Weight is your coefficient; raw value is the term at weight 1; weighted is raw value multiplied by your coefficient. Share is that weighted term's portion of the total penalty. The three terms are adjacent category, same-packet similarity, and nearby similarity.")}</h4>
-    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Term</th><th>Weight</th><th>Raw value</th><th>Weighted</th><th>Share of penalty</th></tr></thead><tbody>${scale}</tbody></table></div>
+    <h4>Size of each term at your current weights (${escapeHtml(result.similarity)}) ${helpTip("The value at weight 1 is the raw term divided by its random-layout mean. The weighted contribution is that normalized value multiplied by your coefficient. Share is that contribution's portion of the total penalty.")}</h4>
+    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Term</th><th>Weight</th><th>Value at weight 1</th><th>Weighted contribution</th><th>Share of penalty</th></tr></thead><tbody>${scale}</tbody></table></div>
     <h4>Each weight varied alone ${helpTip("The solver changes one coefficient by the listed multiplier while keeping the other settings and seed fixed. The penalty column re-scores the alternative layout using your actual weights.")}</h4>
-    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Weight varied</th><th>Multiplier</th><th>New value</th><th>Raw adjacent</th><th>Raw same packet</th><th>Raw nearby</th><th>Penalty at your weights</th><th>Pairings changed</th><th>Slots changed</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="small muted-text">Raw values count each term at weight 1 so rows are comparable. “Pairings changed” is the share of same-packet pairs from your current build that are no longer together; “Slots changed” is the share of positions holding a different question. Penalty at your weights shows what each alternative costs under your actual preferences.</p>`;
+    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Weight varied</th><th>Multiplier</th><th>New value</th><th>Adjacent at 1</th><th>Same packet at 1</th><th>Nearby at 1</th><th>Penalty at your weights</th><th>Pairings changed</th><th>Slots changed</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted-text">Term values at weight 1 are normalized by their random-layout means. “Pairings changed” is the share of same-packet pairs from your current build that are no longer together; “Slots changed” is the share of positions holding a different question. Penalty at your weights shows what each alternative costs under your actual preferences.</p>`;
 }
 
 byId("run-sweep").addEventListener("click", async (event) => {

@@ -23,6 +23,10 @@ workflow** to explore the app with the included 2025 ACF Winter pool, or import
 your own CSV or JSON pool. The app runs on your computer; press **Ctrl+C** in
 the terminal to stop it.
 
+If port 8765 is occupied, startup identifies an existing QTPP server, warns that
+it may be stale, and suggests a different `--port` value instead of silently
+connecting to the old process.
+
 The core app uses only the Python standard library. For optional PDF and DOCX
 exports, install the document dependencies:
 

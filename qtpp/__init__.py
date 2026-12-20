@@ -33,7 +33,7 @@ from .document import (
     parse_markup,
     plain_text,
 )
-from .scoring import PacketLayout, SoftScore, SoftWeights, score_layouts
+from .scoring import PacketLayout, ScoreScales, SoftScore, SoftWeights, score_layouts
 from .solving import InfeasibleError, SolverResult, validate_layouts
 from .similarity import (
     CombinedSimilarity,
@@ -136,6 +136,7 @@ __all__ = [
     "Topic",
     "InfeasibleError",
     "PacketLayout",
+    "ScoreScales",
     "SoftScore",
     "SoftWeights",
     "SolverResult",

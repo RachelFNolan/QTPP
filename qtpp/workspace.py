@@ -28,8 +28,10 @@ from .pdf_export import export_packet_pdf
 from .baseline_stats import (
     DEFAULT_SAMPLES,
     MAX_SAMPLES,
+    BaselineStat,
     baseline_stats,
     normalize,
+    random_term_scales,
     sample_random_layouts,
 )
 from .judged_scorer import (
@@ -43,7 +45,7 @@ from .judged_scorer import (
 from .weight_sweep import DEFAULT_FACTORS, sweep_weights, tune_weights
 from .label_store import DEFAULT_LABELS, append_label, label_summary, load_labels, pair_key
 from .review_marks import active_marks, append_mark, load_marks
-from .scoring import PacketLayout, SoftScore, SoftWeights, score_layouts
+from .scoring import PacketLayout, ScoreScales, SoftScore, SoftWeights, score_layouts
 from .family_suggest import suggested_tags
 from .similarity import SimilarityWeights, build_similarity, question_text
 from .solving import InfeasibleError, PoolIndex, validate_layouts
@@ -107,6 +109,7 @@ class _Run:
     cross_scores: dict[str, dict[str, float]] = field(default_factory=dict)
     normalized: dict[str, Any] = field(default_factory=dict)
     judgments: Judgments = field(default_factory=Judgments)
+    scales: ScoreScales = field(default_factory=ScoreScales)
 
 
 class Workspace:
@@ -497,6 +500,15 @@ class Workspace:
             if separate
             else scorers
         )
+        try:
+            baseline_layouts = sample_random_layouts(
+                pool, spec, baseline_samples, seed
+            )
+            scales = random_term_scales(
+                pool, baseline_layouts, scorers, weights.window
+            )
+        except (InfeasibleError, ValueError) as error:
+            raise WorkspaceError(f"Random baseline failed: {error}") from error
         for solver_id in solver_ids:
             for similarity_id in similarity_ids:
                 pair_scorer = scorers[similarity_id]
@@ -513,6 +525,7 @@ class Workspace:
                         weights,
                         solver=solver_id,
                         seed=seed,
+                        scales=scales[similarity_id],
                         **options,
                     )
                 except (InfeasibleError, RuntimeError, ValueError) as error:
@@ -526,6 +539,7 @@ class Workspace:
                         similarity_id,
                         base_scorers[similarity_id],
                         judgments=combined,
+                        scales=scales[similarity_id],
                     )
                 )
         category_of = PoolIndex.from_pool(pool).category_of
@@ -535,16 +549,23 @@ class Workspace:
             # compared on one common yardstick.
             run.cross_scores = {
                 similarity_id: _score_dict(
-                    score_layouts(layouts, category_of, scorer, weights)
+                    score_layouts(
+                        layouts,
+                        category_of,
+                        scorer,
+                        weights,
+                        scales[similarity_id],
+                    )
                 )
                 for similarity_id, scorer in scorers.items()
             }
         try:
             stats = baseline_stats(
                 pool,
-                sample_random_layouts(pool, spec, baseline_samples, seed),
+                baseline_layouts,
                 scorers,
                 weights,
+                scales,
             )
         except (InfeasibleError, ValueError) as error:
             raise WorkspaceError(f"Random baseline failed: {error}") from error
@@ -553,7 +574,12 @@ class Workspace:
                 {key: value["total"] for key, value in run.cross_scores.items()}, stats
             )
         self._baseline = {
-            key: {"mean": stat.mean, "stdev": stat.stdev, "samples": stat.samples}
+            key: {
+                "mean": stat.mean,
+                "stdev": stat.stdev,
+                "samples": stat.samples,
+                "term_scales": asdict(scales[key]),
+            }
             for key, stat in stats.items()
         }
         self._last_request = dict(request)
@@ -594,6 +620,7 @@ class Workspace:
                     weights,
                     seed=run.generated.report.seed,
                     factors=factors,
+                    scales=run.scales,
                 )
             except InfeasibleError as error:
                 raise WorkspaceError(str(error)) from error
@@ -633,6 +660,10 @@ class Workspace:
                     seeds=seeds,
                     holdout=holdout,
                     time_limit=float(time_limit),
+                    scales={
+                        key: run.scales
+                        for key, (_, run) in best_runs.items()
+                    },
                 )
             except (InfeasibleError, TypeError, ValueError) as error:
                 raise WorkspaceError(str(error)) from error
@@ -659,7 +690,67 @@ class Workspace:
         self._selected_run = index
         self._draft = self._runs[index].generated.question_set
         self._review_errors = ()
+        layouts = _layouts_from_question_set(self._draft)
+        self._rescore_selected_layout(layouts)
         return self._workspace_payload()
+
+    def _rescore_selected_layout(
+        self,
+        layouts: Sequence[PacketLayout],
+        leftover_ids: Sequence[str] | None = None,
+    ) -> None:
+        pool = self._require_pool()
+        run = self._require_run()
+        category_of = PoolIndex.from_pool(pool).category_of
+        scorers: dict[str, Any] = {}
+        scales: dict[str, ScoreScales] = {}
+        for item in self._runs:
+            if item.similarity_id not in scorers:
+                scorers[item.similarity_id] = item.scorer
+                scales[item.similarity_id] = item.scales
+        cross_scores = {
+            similarity_id: _score_dict(
+                score_layouts(
+                    layouts,
+                    category_of,
+                    scorer,
+                    run.weights,
+                    scales[similarity_id],
+                )
+            )
+            for similarity_id, scorer in scorers.items()
+        }
+        baseline_stats = {
+            similarity_id: BaselineStat(
+                mean=stats["mean"],
+                stdev=stats["stdev"],
+                samples=stats["samples"],
+            )
+            for similarity_id, stats in self._baseline.items()
+        }
+        run.cross_scores = cross_scores
+        run.normalized = normalize(
+            {
+                similarity_id: scores["total"]
+                for similarity_id, scores in cross_scores.items()
+            },
+            baseline_stats,
+        )
+        selected_score = score_layouts(
+            layouts, category_of, run.scorer, run.weights, run.scales
+        )
+        run.generated = replace(
+            run.generated,
+            report=replace(
+                run.generated.report,
+                score=selected_score,
+                leftover_ids=(
+                    tuple(leftover_ids)
+                    if leftover_ids is not None
+                    else run.generated.report.leftover_ids
+                ),
+            ),
+        )
 
     def review(self, layouts_data: Any) -> dict[str, Any]:
         with self._lock:
@@ -713,6 +804,7 @@ class Workspace:
 
             self._draft = replace(self._draft, packets=tuple(packets))
             self._review_errors = errors
+            self._rescore_selected_layout(layouts, leftovers)
             return self._workspace_payload(leftovers=leftovers)
 
     def suggest_swaps(self, request: Mapping[str, Any]) -> dict[str, Any]:
@@ -749,7 +841,9 @@ class Workspace:
                 return Judgments(frozenset(preferred)).flagged_together(
                     [set((*item.tossups, *item.bonuses)) for item in items]
                 )
-            before = score_layouts(layouts, index.category_of, scorer, run.weights).total + preference_count(layouts)
+            before = score_layouts(
+                layouts, index.category_of, scorer, run.weights, run.scales
+            ).total + preference_count(layouts)
             limit = request.get("limit", 3)
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
                 raise WorkspaceError("limit must be a whole number from 1 to 20.")
@@ -807,7 +901,9 @@ class Workspace:
                                 continue
                         elif any(first in (*item.tossups, *item.bonuses) and second in (*item.tossups, *item.bonuses) for item in proposed):
                             continue
-                        after = score_layouts(proposed, index.category_of, scorer, run.weights).total + preference_count(proposed)
+                        after = score_layouts(
+                            proposed, index.category_of, scorer, run.weights, run.scales
+                        ).total + preference_count(proposed)
                         candidates.append({
                             "moving": moving, "replacement": replacement,
                             "from_packet": packet + 1, "to_packet": destination + 1,
@@ -1169,6 +1265,18 @@ class Workspace:
                         return frozenset(result)
 
                     judgments = Judgments(pairs("similar"), pairs("different"), raw_judgments["borderline"])
+                    saved_baseline = data.get("baseline", {})
+                    saved_stats = (
+                        saved_baseline.get(similarity_id, {})
+                        if isinstance(saved_baseline, dict)
+                        else {}
+                    )
+                    saved_scales = (
+                        saved_stats.get("term_scales")
+                        if isinstance(saved_stats, dict)
+                        else None
+                    )
+                    scales = ScoreScales(**saved_scales) if saved_scales is not None else ScoreScales()
                     report_data = raw["report"]
                     _integer(report_data["seed"], "seed")
                     if (
@@ -1208,8 +1316,16 @@ class Workspace:
                     if errors:
                         raise ValueError("saved generated run violates its rules: " + "; ".join(errors))
                     staged._runs.append(_Run(
-                        generated, spec, JudgedPairScorer(base, judgments), SoftWeights(**raw["weights"]),
-                        similarity_id, base, raw["cross_scores"], raw["normalized"], judgments,
+                        generated,
+                        spec,
+                        JudgedPairScorer(base, judgments),
+                        SoftWeights(**raw["weights"]),
+                        similarity_id,
+                        base,
+                        raw["cross_scores"],
+                        raw["normalized"],
+                        judgments,
+                        scales,
                     ))
                 selected = _integer(data["selected_run"], "selected_run")
                 if not 0 <= selected < len(staged._runs):
@@ -1221,6 +1337,18 @@ class Workspace:
                     or any(
                         not isinstance(stats, dict)
                         or not all(_project_number(stats.get(key)) for key in ("mean", "stdev", "samples"))
+                        or (
+                            "term_scales" in stats
+                            and (
+                                not isinstance(stats["term_scales"], dict)
+                                or set(stats["term_scales"])
+                                != {"adjacent_category", "same_packet", "nearby"}
+                                or any(
+                                    not _project_number(value) or value <= 0
+                                    for value in stats["term_scales"].values()
+                                )
+                            )
+                        )
                         for stats in data["baseline"].values()
                     )
                     or any(
@@ -1276,6 +1404,7 @@ class Workspace:
             PoolIndex.from_pool(pool).category_of,
             run.scorer,
             run.weights,
+            run.scales,
         )
         return {
             "runs": [

@@ -4,6 +4,7 @@ from qtpp.scoring import (
     CachedScorer,
     PacketLayout,
     placement_penalty,
+    ScoreScales,
     SoftWeights,
     score_layouts,
     score_packet,
@@ -39,6 +40,22 @@ class ScoringTests(unittest.TestCase):
         self.assertAlmostEqual(close.same_packet, 0.5)
         self.assertAlmostEqual(close.nearby, 2 * 0.5)
         self.assertAlmostEqual(far.nearby, 2 * 0.5 / 2)
+
+    def test_scales_divide_each_weighted_term_by_its_random_mean(self) -> None:
+        scorer = _Table({frozenset(("t1", "t3")): 0.5})
+        weights = SoftWeights(adjacent_category=2, same_packet=3, nearby=4, window=2)
+        scales = ScoreScales(adjacent_category=2, same_packet=0.5, nearby=0.25)
+        layout = PacketLayout(("t1", "t2", "t3"), ())
+
+        score = score_packet(layout, CATEGORIES, scorer, weights, scales)
+
+        self.assertAlmostEqual(score.adjacent_category, 1.0)
+        self.assertAlmostEqual(score.same_packet, 3.0)
+        self.assertAlmostEqual(score.nearby, 4.0)
+
+    def test_rejects_non_positive_score_scales(self) -> None:
+        with self.assertRaises(ValueError):
+            ScoreScales(same_packet=0)
 
     def test_layout_totals_sum_terms_and_cache_is_symmetric(self) -> None:
         table = _Table({frozenset(("t1", "b1")): 0.4})

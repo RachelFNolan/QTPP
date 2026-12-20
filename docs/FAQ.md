@@ -44,6 +44,10 @@ context and decide whether they belong together.
 
 Review suggestions are generated prompts based on topic metadata, layout, and
 existing text/topic similarity. They are not proof of an editorial problem.
+Find them in **Review potential auto-detected conflicts**; use **Distribution
+Check** for hard-rule checks and **Manual packet ordering and review** to move
+questions. Editor notes and question marks are available in both the conflicts
+and manual tabs.
 Question text is shown on each suggestion (use **Show question text** to
 collapse it). A question pair appears once, listing every reason, and your
 choice applies to the whole pair. **Keep as a concern** keeps it open;
@@ -55,8 +59,9 @@ concern. A tossup and bonus sharing a subcategory is not a concern by itself
 when the selected distribution allows it. Unreviewed prompts saved by older
 drafts are hidden, while explicitly confirmed concerns remain available.
 
-Editor notes are observations you choose to record. The ⚑ button creates a
-separate question mark for your own follow-up; marks do not affect scores or
+Editor notes are observations you choose to record. Use the question selector
+in the shared notes area or a question's ⚑ button in the manual tab to create
+a separate question mark for your own follow-up; marks do not affect scores or
 hard-rule validation. A linked mark can optionally record a “Too similar” pair
 label for re-runs. This is separate from opting a confirmed concern into a
 soft pair preference for future drafts and suggested fixes.

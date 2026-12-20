@@ -98,12 +98,13 @@ count at half the penalty). Set the penalties to 0 to turn them off. Focus or
 hover the info icons beside scoring controls and result measures for details
 about what each value counts and how it affects the score.
 
-Soft penalties are scorer-dependent, so raw values from different scorers are
-not directly comparable. Compare the percentage improvement over random
-layouts generated under the same hard rules and scored with the same scorer.
-The workspace can also show a referee average across selected scorers; no
-solver directly optimizes that average. See the [scoring guide](./scoring.md)
-for what the measures mean.
+Each soft-score term is normalized by its scorer's mean on random layouts
+generated under the same hard rules, so the weights express relative
+importance and the penalties share a common random baseline. The percentage
+improvement over random remains useful for judging a build against its scorer's
+own baseline. The workspace can also show a referee average across selected
+scorers; no solver directly optimizes that average. See the
+[scoring guide](./scoring.md) for what the measures mean.
 
 Weight sensitivity and weight tuning are exploratory tools. Their yardstick
 measures repetition and adjacency rather than editorial preference, and small
@@ -114,12 +115,19 @@ points, not as objective quality judgments.
 
 In **Review**, inspect each packet's questions and answers, move questions
 between packets, and reorder them. Recalculation updates numbering, hard-rule
-validation, leftovers, and the selected draft's soft score. Revalidate edits
-before exporting.
+validation, leftovers, and the selected draft's soft score. It also re-scores
+the edited layout for every displayed similarity scorer and refreshes its
+random-baseline percentages and referee score. Revalidate edits before exporting.
 
-Start with **Check distribution** for packet sizes, category requirements,
+Use the three Review tabs to switch sections without scrolling past the others.
+The packet picker, status and **Recalculate and validate** remain shared. The
+selected tab stays active when you leave and return to Review in the same
+session; generating a new draft returns to Distribution Check. Arrow keys,
+Home and End also navigate the tabs.
+
+Start with **Distribution Check** for packet sizes, category requirements,
 counts and hard-rule violations. The review summary also reports set-wide
-violations and leftovers. Next, **Review suggestions** presents alternate
+violations and leftovers. **Review potential auto-detected conflicts** presents alternate
 subcategories, up to five ranked text/topic pairs per packet, adjacent
 same-category questions, and matching tossup–bonus categories. These are
 prompts, not proof of an editorial problem, and the text/topic list does not
@@ -133,7 +141,8 @@ all and your choice applies to the whole pair.
 
 Repeated-subcategory references appear only when that pair also violates an
 enabled tossup–bonus separation rule. The reference links to the authoritative
-hard-rule error under **Check distribution**; it has no separate concern status.
+hard-rule error under **Distribution Check**; selecting the link opens that
+tab. The reference has no separate concern status.
 A tossup and bonus sharing a subcategory is not an editorial concern by itself
 when the selected distribution allows it. Unreviewed prompts saved by older
 drafts are hidden; explicitly confirmed concerns remain available to the editor.
@@ -147,8 +156,10 @@ When confirming a pair, you may opt in to using it as a soft preference in
 later drafts and suggested fixes. This preference is not a hard rule, and
 approved pairs still together are reported after generation.
 
-Use **Editor notes and question marks** for your own observations. An editor
-note can describe a packet or link one or two questions. The ⚑ button opens a
+Use **Manual packet ordering and review** to inspect and move questions.
+**Editor notes and question marks** is available in both this tab and the
+conflicts tab. An editor note can describe a packet or link one or two questions.
+Choose a question in the shared notes area or use its ⚑ button in the manual tab to open a
 separate editor mark for a question, optionally linked to another question and
 with a short note (up to 500 characters). Marked questions show a badge, the
 packet picker shows mark counts, and the Review overview links to each mark.

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from qtpp import cpsat_solver
+from qtpp.baseline_stats import BaselineStat, normalize
 from qtpp.editorial_review import packet_reviews
 from qtpp.json_import import load_question_set
 from qtpp.model import (
@@ -20,12 +21,12 @@ from qtpp.model import (
     Topic,
     Tossup,
 )
-from qtpp.scoring import PacketLayout
+from qtpp.scoring import PacketLayout, score_layouts
 from qtpp.similarity import build_similarity
 from qtpp.solving import PoolIndex
 from qtpp.template_json import template_from_dict
 from qtpp.time_place import detect_century
-from qtpp.web_app import WorkspaceServer
+from qtpp.web_app import WorkspaceServer, qtpp_server_at_port
 from qtpp.workspace import Workspace, WorkspaceError
 
 
@@ -77,13 +78,13 @@ class WorkspaceTests(unittest.TestCase):
             "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
             "baseline_samples": 1,
         })
-        self.workspace.review([{"tossups": [], "bonuses": ["b-1"]}])
+        reviewed = self.workspace.review([{"tossups": [], "bonuses": ["b-1"]}])
         project = json.loads(json.dumps(self.workspace.project()))
         restored = Workspace(templates_dir=tempfile.mkdtemp(), labels_path=Path(tempfile.mkdtemp()) / "labels.jsonl")
         result = restored.restore_project(project)
         self.assertEqual(result["payload"]["draft"]["packets"][0]["tossups"], [])
         self.assertTrue(result["payload"]["draft"]["report"]["hard_errors"])
-        self.assertEqual(result["payload"]["runs"][0]["score"], payload["runs"][0]["score"])
+        self.assertEqual(result["payload"]["runs"][0]["score"], reviewed["runs"][0]["score"])
         broken = json.loads(json.dumps(project))
         broken["draft_packets"][0]["bonuses"][0]["question_id"] = "missing"
         with self.assertRaises(WorkspaceError):
@@ -296,6 +297,86 @@ class WorkspaceTests(unittest.TestCase):
         reviewed = self.workspace.review(candidates[0]["layouts"])
         self.assertEqual(reviewed["draft"]["report"]["hard_errors"], [])
         self.assertFalse(any(first in packet["tossups"] + packet["bonuses"] and second in packet["tossups"] + packet["bonuses"] for packet in reviewed["draft"]["packets"]))
+
+    def test_review_rescores_selected_run_across_scorers(self) -> None:
+        pool = tiny_pool()
+        tu_1 = pool.tossups[0]
+        tu_2 = replace(
+            tu_1,
+            metadata=replace(tu_1.metadata, id="tu-2"),
+            question="A completely separate question about medieval Europe.",
+            answer="A different answer",
+        )
+        b_1 = pool.bonuses[0]
+        b_2 = replace(
+            b_1,
+            metadata=replace(b_1.metadata, id="b-2"),
+            leadin="A completely separate bonus lead-in",
+            parts=(BonusPart(1, "A medieval bonus part", "A separate answer", 10, "standard"),),
+        )
+        self.workspace._set_pool(replace(pool, tossups=(tu_1, tu_2), bonuses=(b_1, b_2)))
+        result = self.workspace.generate({
+            "template": {**tiny_template(), "packet_count": 2},
+            "packet_count": 2,
+            "solvers": ["baseline"],
+            "similarities": ["balanced-tfidf", "topics-only"],
+            "baseline_samples": 3,
+        })
+        before_cross = result["runs"][0]["cross_scores"]
+        before_normalized = result["runs"][0]["normalized"]
+
+        reviewed_layout = [
+            {"tossups": ["tu-2"], "bonuses": ["b-2"]},
+            {"tossups": ["tu-1"], "bonuses": ["b-1"]},
+        ]
+        reviewed = self.workspace.review(reviewed_layout)
+        after_cross = reviewed["runs"][0]["cross_scores"]
+        after_normalized = reviewed["runs"][0]["normalized"]
+
+        self.assertNotEqual(after_cross, before_cross)
+        self.assertNotEqual(after_normalized, before_normalized)
+        self.assertEqual(
+            set(after_cross),
+            {"balanced-tfidf", "topics-only"},
+        )
+
+        index = PoolIndex.from_pool(self.workspace._pool)
+        manual_layouts = [
+            PacketLayout(tuple(layout["tossups"]), tuple(layout["bonuses"]))
+            for layout in reviewed_layout
+        ]
+        manual_cross = {}
+        for run in self.workspace._runs:
+            manual_cross.setdefault(
+                run.similarity_id,
+                score_layouts(
+                    manual_layouts,
+                    index.category_of,
+                    run.scorer,
+                    run.weights,
+                    run.scales,
+                ),
+            )
+        for similarity_id, score in manual_cross.items():
+            self.assertEqual(after_cross[similarity_id], {
+                "adjacent_category": score.adjacent_category,
+                "same_packet": score.same_packet,
+                "nearby": score.nearby,
+                "total": score.total,
+            })
+        baseline = {
+            similarity_id: BaselineStat(
+                mean=stats["mean"],
+                stdev=stats["stdev"],
+                samples=stats["samples"],
+            )
+            for similarity_id, stats in self.workspace._baseline.items()
+        }
+        manual_normalized = normalize(
+            {similarity_id: score.total for similarity_id, score in manual_cross.items()},
+            baseline,
+        )
+        self.assertEqual(after_normalized, manual_normalized)
 
     def test_swap_suggestions_report_total_limit_and_manual_candidates(self) -> None:
         pool = tiny_pool()
@@ -728,6 +809,23 @@ class WorkspaceTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_port_probe_detects_an_existing_qtpp_server(self) -> None:
+        server = WorkspaceServer(0, self.workspace)
+        with server:
+            import threading
+
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                self.assertTrue(qtpp_server_at_port(server.server_port))
+                with self.assertRaises(OSError):
+                    WorkspaceServer(server.server_port, self.workspace)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+        self.assertFalse(qtpp_server_at_port(0))
 
     @staticmethod
     def _post(port: int, route: str, payload: dict[str, object]) -> dict[str, object]:

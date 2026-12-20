@@ -24,13 +24,13 @@ your own pool. You do not need to prepare a CSV or template first.
    answer.
 3. **Generate packets.** Press **Generate draft** to create one draft and
    open Review. Advanced options allow comparisons with other approaches.
-4. **Review and arrange packets.** Check distribution first, then review
-   suggestions; question text is shown inline. Keep concerns you want to
-   address; dismiss prompts that are not concerns. Keep
-   your own observations and ⚑ question marks separate from generated
-   suggestions. Move questions yourself or preview an optional swap (with its score
-   change), approve
-   any change, then revalidate and recheck the affected packets.
+4. **Review and arrange packets.** Use **Distribution Check** first, then
+   **Review potential auto-detected conflicts**; question text is shown inline.
+   Keep concerns you want to address and dismiss prompts that are not concerns.
+   Editor notes and ⚑ question marks are available there and in **Manual packet
+   ordering and review**. Move questions in the manual tab or preview an optional
+   swap (with its score change), approve any change, then revalidate and recheck
+   the affected packets.
 5. **Investigate packet composition.** In Audit, ask a composition question
    and inspect the evidence and likely conflicts. Similarity flags are review
    prompts, not proof that questions are duplicates.

@@ -1,9 +1,9 @@
-"""Random-layout baselines that put different similarity scorers on one scale.
+"""Random-layout baselines and per-term score scales.
 
-Each scorer's raw penalty has its own units, so builds are also reported as the
-fractional improvement over hard-rule-valid random layouts scored by the same
-scorer. A "referee" averages those improvements across scorers; no solver
-optimizes it directly.
+Each raw soft-score term is divided by its mean over hard-rule-valid random
+layouts. Builds are also reported as the fractional improvement over those
+layouts, per scorer. A "referee" averages the improvements across scorers; no
+solver optimizes it directly.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Mapping, Sequence
 from .baseline_solver import construct_random
 from .build_spec import PacketBuildSpec
 from .model import QuestionSet
-from .scoring import CachedScorer, PacketLayout, SoftWeights, score_layouts
+from .scoring import CachedScorer, PacketLayout, ScoreScales, SoftWeights, score_layouts
 from .similarity import PairScorer
 from .solving import PoolIndex
 
@@ -70,17 +70,54 @@ def baseline_stats(
     samples: Sequence[Sequence[PacketLayout]],
     scorers: Mapping[str, PairScorer],
     weights: SoftWeights = SoftWeights(),
+    scales: Mapping[str, ScoreScales] | None = None,
 ) -> dict[str, BaselineStat]:
-    """Mean and standard deviation of the total penalty of random layouts, per scorer."""
+    """Mean and standard deviation of normalized penalties of random layouts."""
     category_of = PoolIndex.from_pool(pool).category_of
     stats = {}
     for scorer_id, scorer in scorers.items():
         cached = CachedScorer(scorer)
         totals = [
-            score_layouts(layouts, category_of, cached, weights).total for layouts in samples
+            score_layouts(
+                layouts,
+                category_of,
+                cached,
+                weights,
+                scales.get(scorer_id, ScoreScales()) if scales is not None else ScoreScales(),
+            ).total
+            for layouts in samples
         ]
         stats[scorer_id] = BaselineStat(fmean(totals), pstdev(totals), len(totals))
     return stats
+
+
+def random_term_scales(
+    pool: QuestionSet,
+    samples: Sequence[Sequence[PacketLayout]],
+    scorers: Mapping[str, PairScorer],
+    window: int = SoftWeights().window,
+) -> dict[str, ScoreScales]:
+    """Measure each term's mean on shared random layouts, per scorer."""
+    category_of = PoolIndex.from_pool(pool).category_of
+    unit_weights = SoftWeights(1.0, 1.0, 1.0, window)
+    result = {}
+    for scorer_id, scorer in scorers.items():
+        cached = CachedScorer(scorer)
+        values = [
+            score_layouts(layouts, category_of, cached, unit_weights)
+            for layouts in samples
+        ]
+        means = {
+            term: fmean(getattr(value, term) for value in values)
+            for term in ("adjacent_category", "same_packet", "nearby")
+        }
+        result[scorer_id] = ScoreScales(
+            **{
+                term: mean if mean > 1e-12 else 1.0
+                for term, mean in means.items()
+            }
+        )
+    return result
 
 
 def normalize(

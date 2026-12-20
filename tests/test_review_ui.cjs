@@ -11,6 +11,12 @@ function reviewHarness() {
       elements[id] = {
         innerHTML: "",
         handlers: {},
+        attributes: {},
+        hidden: false,
+        appendChild(child) { this.child = child; },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        focus() { this.focused = true; },
+        scrollIntoView() { this.scrolled = true; },
         addEventListener(type, handler) {
           (this.handlers[type] ||= []).push(handler);
         },
@@ -54,6 +60,7 @@ function reviewHarness() {
   assert.ok(start >= 0 && end > start);
   const context = vm.createContext({
     state, byId, escapeHtml,
+    document: { querySelector() { return null; }, querySelectorAll() { return []; } },
     updateChrome() {},
     reviewMessage() { return ""; },
     window: { confirm() { throw new Error("Unexpected confirmation"); } },
@@ -70,6 +77,145 @@ function reviewHarness() {
   };
   return { state, suggestion, elements, context, click, byId };
 }
+
+test("a successful new draft starts on Distribution Check without resetting on failure", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
+  const start = source.indexOf('byId("run-build").addEventListener');
+  const end = source.indexOf('byId("comparison-explainer").addEventListener', start);
+  assert.ok(start >= 0 && end > start);
+  const state = { payload: null, concerns: {}, reviewTab: "manual" };
+  let handler;
+  const context = vm.createContext({
+    state,
+    byId(id) {
+      if (id === "run-build") return { addEventListener(_type, callback) { handler = callback; } };
+      return { value: "1", checked: false };
+    },
+    document: { querySelectorAll() { return []; } },
+    setBusy() {}, startProgress() {}, stopProgress() {}, updateChrome() {},
+    currentTemplateFromForm() { return {}; },
+    api: async () => ({ runs: [{}] }),
+    updateRunState() { assert.equal(state.reviewTab, "distribution"); },
+    showView() {}, setNotice() {},
+  });
+  vm.runInContext(source.slice(start, end), context);
+  await handler({ currentTarget: {} });
+  assert.equal(state.reviewTab, "distribution");
+  state.reviewTab = "manual";
+  context.api = async () => { throw new Error("Generation failed"); };
+  await handler({ currentTarget: {} });
+  assert.equal(state.reviewTab, "manual");
+});
+
+test("review tabs select one panel without rerendering or discarding shared input", () => {
+  const h = reviewHarness();
+  h.context.renderReview();
+  assert.equal(h.state.reviewTab, "distribution");
+  assert.equal(h.byId("review-panel-distribution").hidden, false);
+  assert.equal(h.byId("review-panel-conflicts").hidden, true);
+  assert.equal(h.byId("review-panel-manual").hidden, true);
+  assert.equal(h.byId("review-tab-distribution").attributes["aria-selected"], "true");
+  const html = h.byId("packet-list").innerHTML;
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /Distribution Check/);
+  assert.match(html, /Review potential auto-detected conflicts/);
+  assert.match(html, /Manual packet ordering and review/);
+  assert.equal((html.match(/id="concern-new-note"/g) || []).length, 1);
+  assert.match(html, /data-mark-select-open/);
+
+  const notes = h.byId("review-shared-notes");
+  notes.unfinishedInput = "unfinished note";
+  h.click("packet-list", "[data-review-tab]", { dataset: { reviewTab: "conflicts" } });
+  assert.equal(h.state.reviewTab, "conflicts");
+  assert.equal(h.byId("review-panel-conflicts").hidden, false);
+  assert.equal(h.byId("review-notes-slot-conflicts").child, notes);
+  h.click("packet-list", "[data-review-tab]", { dataset: { reviewTab: "manual" } });
+  assert.equal(h.byId("review-panel-conflicts").hidden, true);
+  assert.equal(h.byId("review-panel-manual").hidden, false);
+  assert.equal(h.byId("review-notes-slot-manual").child.unfinishedInput, "unfinished note");
+  assert.equal(h.byId("packet-list").innerHTML, html);
+  h.context.renderReview();
+  assert.equal(h.state.reviewTab, "manual");
+  assert.equal(h.byId("review-panel-manual").hidden, false);
+});
+
+test("review tabs support arrow keys, Home and End", () => {
+  const h = reviewHarness();
+  h.context.renderReview();
+  const handler = h.byId("packet-list").handlers.keydown[0];
+  const press = (tab, key) => {
+    let prevented = false;
+    handler({
+      key,
+      target: { closest() { return { dataset: { reviewTab: tab } }; } },
+      preventDefault() { prevented = true; },
+    });
+    assert.equal(prevented, true);
+  };
+  press("distribution", "ArrowLeft");
+  assert.equal(h.state.reviewTab, "manual");
+  assert.equal(h.byId("review-tab-manual").focused, true);
+  assert.equal(h.byId("review-tab-manual").tabIndex, 0);
+  assert.equal(h.byId("review-tab-distribution").tabIndex, -1);
+  press("manual", "Home");
+  assert.equal(h.state.reviewTab, "distribution");
+  press("distribution", "End");
+  assert.equal(h.state.reviewTab, "manual");
+  press("manual", "ArrowRight");
+  assert.equal(h.state.reviewTab, "distribution");
+});
+
+test("distribution references open and focus the destination tab", () => {
+  const h = reviewHarness();
+  h.context.renderReview();
+  h.context.setReviewTab("conflicts");
+  const link = { dataset: { distributionReference: "distribution-rule-1-1-1" } };
+  let prevented = false;
+  const event = {
+    target: { closest(query) { return query === "[data-distribution-reference]" ? link : null; } },
+    preventDefault() { prevented = true; },
+  };
+  for (const handler of h.byId("packet-list").handlers.click) handler(event);
+  assert.equal(prevented, true);
+  assert.equal(h.state.reviewTab, "distribution");
+  assert.equal(h.byId("distribution-rule-1-1-1").focused, true);
+  assert.equal(h.byId("distribution-rule-1-1-1").scrolled, true);
+});
+
+test("summary links open the relevant conflict or manual tab", () => {
+  const h = reviewHarness();
+  h.state.concerns.s1 = { ...h.suggestion, packet: 0, status: "confirmed" };
+  h.context.renderReview();
+  const conflictLink = { dataset: { concernPacket: "0", concernTab: "conflicts" } };
+  h.click("review-summary", "[data-concern-packet]", conflictLink);
+  assert.equal(h.state.reviewTab, "conflicts");
+  assert.equal(h.byId("review-panel-conflicts").hidden, false);
+
+  const cell = {
+    dataset: { qid: "tu-1" },
+    focus() { this.focused = true; },
+    scrollIntoView() { this.scrolled = true; },
+    classList: { add(value) { assert.equal(value, "mark-flash"); } },
+  };
+  h.context.document.querySelectorAll = () => [cell];
+  h.click("review-summary", "[data-mark-jump]", { dataset: { markJump: "tu-1" } });
+  assert.equal(h.state.reviewTab, "manual");
+  assert.equal(cell.focused, true);
+  assert.equal(cell.scrolled, true);
+});
+
+test("question marks can be opened from shared notes and remain open when switching tabs", () => {
+  const h = reviewHarness();
+  h.context.renderReview();
+  h.context.setReviewTab("conflicts");
+  h.byId("mark-question").value = "tu-1";
+  h.click("packet-list", "[data-mark-select-open]", { dataset: {} });
+  assert.equal(h.state.markEditor.questionId, "tu-1");
+  assert.equal((h.byId("packet-list").innerHTML.match(/data-mark-editor="tu-1"/g) || []).length, 1);
+  h.context.setReviewTab("manual");
+  assert.equal(h.state.markEditor.questionId, "tu-1");
+  assert.equal(h.byId("review-notes-slot-manual").child, h.byId("review-shared-notes"));
+});
 
 test("concern cards show expandable full question context and independent rule links", () => {
   const h = reviewHarness();

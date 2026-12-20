@@ -77,7 +77,7 @@ These address fundamental usability issues or significant missing features.
 ## 🟡 Medium Priority (Moderate Effort, Improves Workflow)
 
 ### 7. Review page swap and conflict workflow improvements
-These five items work together to improve the conflict-resolution workflow:
+These items work together to improve the conflict-resolution workflow:
 
 #### 7a. Show soft-score change for suggested swaps
 - **Status:** Done (Slice 2).
@@ -121,6 +121,13 @@ These five items work together to improve the conflict-resolution workflow:
 - When suggesting swaps for category clustering issues
 - Prefer swaps within the same packet (simpler)
 - Better UX than cross-packet swaps
+
+#### 7i. Unify conflict severity choices
+- **Status:** New
+- **Page:** Review page (pair concerns and editor notes)
+- **Issue:** The soft pair preference and the “Too similar” label are separate controls with different persistence and effects, making the choice unclear.
+- **Solution:** Offer one explicit per-pair choice: **Not a conflict** (no constraint), **Soft conflict** (prefer separation but allow the pair together), or **Hard conflict** (prevent the pair sharing a packet in future reruns and drafts of the same question set). Explain the effect and persistence of each choice; report infeasibility rather than silently violating a hard conflict.
+- **Impact:** Medium — clarifies and unifies conflict decisions
 
 ### 8. Display detected tags on Review page
 - **Status:** New
@@ -207,6 +214,13 @@ These five items work together to improve the conflict-resolution workflow:
 - **Page:** Export page
 - **Feature:** Add option to write leftover tossups and leftover bonuses to their own file
 - **Impact:** Low — nice-to-have export option
+
+### 18. Remove automatic browser saving
+- **Status:** New
+- **Page:** Project workflow
+- **Issue:** The workspace is automatically saved in browser storage.
+- **Solution:** Remove automatic browser autosave; decide separately whether explicit Download project / Open project should remain.
+- **Impact:** To be determined
 
 ---
 

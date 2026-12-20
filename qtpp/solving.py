@@ -11,7 +11,7 @@ from .build_spec import (
     validate_distribution,
 )
 from .model import QuestionSet
-from .scoring import PacketLayout, SoftScore, SoftWeights, score_layouts
+from .scoring import PacketLayout, ScoreScales, SoftScore, SoftWeights, score_layouts
 from .similarity import PairScorer
 
 
@@ -144,16 +144,22 @@ def order_penalty(
     categories: Mapping[str, str],
     scorer: PairScorer,
     weights: SoftWeights,
+    scales: ScoreScales = ScoreScales(),
 ) -> float:
     """Order-dependent penalty for one tossup or bonus sequence."""
     total = 0.0
     for index, first in enumerate(sequence):
         if index + 1 < len(sequence):
             if categories[first] == categories[sequence[index + 1]]:
-                total += weights.adjacent_category
+                total += weights.adjacent_category / scales.adjacent_category
         for distance in range(1, weights.window + 1):
             if index + distance < len(sequence):
-                total += weights.nearby * scorer.score(first, sequence[index + distance]) / distance
+                total += (
+                    weights.nearby
+                    * scorer.score(first, sequence[index + distance])
+                    / distance
+                    / scales.nearby
+                )
     return total
 
 
@@ -167,6 +173,7 @@ def optimize_order(
     *,
     separation: TossupBonusSeparation | None = None,
     selector_of: Mapping[str, CountSelector] | None = None,
+    scales: ScoreScales = ScoreScales(),
 ) -> PacketLayout:
     """Hill-climb question order within a packet; membership never changes.
 
@@ -175,17 +182,18 @@ def optimize_order(
     """
     if separation is not None and selector_of is not None:
         return _optimize_separated(
-            layout, categories, scorer, weights, rng, passes, separation, selector_of
+            layout, categories, scorer, weights, rng, passes, separation, selector_of,
+            scales,
         )
     sequences = [list(layout.tossups), list(layout.bonuses)]
     for kind, sequence in enumerate(sequences):
         if len(sequence) < 2:
             continue
-        current = order_penalty(sequence, categories, scorer, weights)
+        current = order_penalty(sequence, categories, scorer, weights, scales)
         for _ in range(passes):
             first, second = rng.sample(range(len(sequence)), 2)
             sequence[first], sequence[second] = sequence[second], sequence[first]
-            candidate = order_penalty(sequence, categories, scorer, weights)
+            candidate = order_penalty(sequence, categories, scorer, weights, scales)
             if candidate < current - 1e-12:
                 current = candidate
             else:
@@ -202,12 +210,13 @@ def _optimize_separated(
     passes: int,
     separation: TossupBonusSeparation,
     selector_of: Mapping[str, CountSelector],
+    scales: ScoreScales,
     restarts: int = 20,
 ) -> PacketLayout:
     def cost(sequences: list[list[str]]) -> tuple[int, float]:
         conflicts = len(separation_conflicts(sequences[0], sequences[1], selector_of, separation))
-        soft = order_penalty(sequences[0], categories, scorer, weights)
-        soft += order_penalty(sequences[1], categories, scorer, weights)
+        soft = order_penalty(sequences[0], categories, scorer, weights, scales)
+        soft += order_penalty(sequences[1], categories, scorer, weights, scales)
         return conflicts, soft
 
     best: list[list[str]] | None = None
@@ -248,13 +257,14 @@ def finish_result(
     weights: SoftWeights,
     seconds: float,
     details: Mapping[str, object] | None = None,
+    scales: ScoreScales = ScoreScales(),
 ) -> SolverResult:
     errors, leftover_ids = validate_layouts(index, spec, layouts)
     return SolverResult(
         solver=solver,
         seed=seed,
         layouts=tuple(layouts),
-        score=score_layouts(layouts, index.category_of, scorer, weights),
+        score=score_layouts(layouts, index.category_of, scorer, weights, scales),
         hard_errors=errors,
         leftover_ids=leftover_ids,
         seconds=seconds,

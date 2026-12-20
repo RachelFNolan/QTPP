@@ -24,6 +24,10 @@ from the repository root:
 python3 -m qtpp.web_app
 ```
 
+The default port is 8765. If it is occupied, startup identifies a QTPP server
+when possible and prints a warning plus an alternate `--port` command. Stop the
+old process or choose another port before starting the workspace again.
+
 Install optional packages only when needed:
 
 ```sh

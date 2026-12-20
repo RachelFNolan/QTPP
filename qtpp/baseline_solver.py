@@ -17,7 +17,13 @@ from .build_spec import (
 )
 from .feasibility import check_pool_feasibility
 from .model import QuestionSet
-from .scoring import CachedScorer, PacketLayout, SoftWeights, placement_penalty
+from .scoring import (
+    CachedScorer,
+    PacketLayout,
+    ScoreScales,
+    SoftWeights,
+    placement_penalty,
+)
 from .similarity import PairScorer
 from .solving import (
     InfeasibleError,
@@ -39,6 +45,7 @@ def solve_baseline(
     iterations: int = 20000,
     max_attempts: int = 500,
     preferred_pairs: Sequence[tuple[str, str]] = (),
+    scales: ScoreScales = ScoreScales(),
 ) -> SolverResult:
     """Pure-Python solver: random hard-rule-valid construction plus swap local search.
 
@@ -55,11 +62,15 @@ def solve_baseline(
 
     tossups, bonuses, attempts = construct_random(spec, index, rng, max_attempts)
 
-    accepted = _local_search(index, tossups, bonuses, scorer, weights, rng, iterations, preferred_pairs)
+    accepted = _local_search(
+        index, tossups, bonuses, scorer, weights, rng, iterations, preferred_pairs,
+        scales,
+    )
     layouts = [
         optimize_order(
             PacketLayout(tuple(t), tuple(b)), index.category_of, scorer, weights, rng,
             separation=spec.separation, selector_of=index.selector_of,
+            scales=scales,
         )
         for t, b in zip(tossups, bonuses)
     ]
@@ -73,6 +84,7 @@ def solve_baseline(
         weights,
         time.perf_counter() - started,
         {"construction_attempts": attempts, "accepted_moves": accepted},
+        scales,
     )
 
 
@@ -325,6 +337,7 @@ def _local_search(
     rng: random.Random,
     iterations: int,
     preferred_pairs: Sequence[tuple[str, str]] = (),
+    scales: ScoreScales = ScoreScales(),
 ) -> int:
     location: dict[str, tuple[int, bool, int] | None] = {
         question_id: None for question_id in (*index.tossup_ids, *index.bonus_ids)
@@ -344,7 +357,7 @@ def _local_search(
     def penalty(packet: int, is_tossup: bool, position: int, question_id: str) -> float:
         base = placement_penalty(
             tossups[packet], bonuses[packet], is_tossup, position, question_id,
-            index.category_of, scorer, weights,
+            index.category_of, scorer, weights, scales,
         )
         if not preferred:
             return base

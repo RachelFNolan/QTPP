@@ -7,6 +7,14 @@ Working notes on what to build next and what might be worth cutting. Items are j
 
 ## Recently shipped
 
+- **Stale-server startup warning.** Starting QTPP on an occupied port now
+  identifies an existing QTPP server, warns that it may be stale, and suggests
+  another `--port` value.
+- **Normalized soft-score terms.** Each term is divided by its random-layout
+  mean before its weight is applied, so weights express relative importance
+  rather than mixing incompatible raw scales.
+- **Refresh scores after review edits.** Review edits now refresh the selected
+  draft's cross-scorer scores and normalized/random-baseline values.
 - **Browser session recovery and portable project files.** The workspace
   autosaves pool, draft, settings, review notes and placement edits in browser
   storage, and **Download project** / **Open project** move the full workspace
@@ -33,10 +41,8 @@ Working notes on what to build next and what might be worth cutting. Items are j
 
 - **Packet-vs-packet preference labels.** Show two candidate packets and record which one a reviewer prefers, stored in the repo like `calibration/labels.jsonl`. This is the only way to fit the soft-score weights to editorial taste. Today the weight tuner measures repetition and adjacency, not what a reviewer would call a good packet.
 - **Score published packets.** Run each soft term over the real packets in `Test Questions/` to see what human-edited packets look like. If they consistently have no adjacent same-category tossups, that justifies a high weight. This needs no new labeling.
-- **Normalize the soft-score terms.** Divide each term by its random-baseline mean so a weight reads as relative importance. Today adjacent-category counts whole pairs and the similarity terms sum fractions, so equal weights are not equal influence.
 - **Solver parity for the soft terms.** CP-SAT only optimizes the same-packet term, and it only weighs same-type pairs unless hard separation is on. Either model the nearby and cross-type terms or label clearly in the UI which terms each solver optimizes.
 - **Long-running jobs with progress and cancel.** Tuning, re-runs and large builds currently run inside one request. A background job with a real progress count and a cancel button would make them safe to run on large pools.
-- **Refresh scores after review edits.** After moving questions, only the selected draft's penalty is recalculated. The cross-scorer scores, "% better than random" and referee stay stale until builds are re-run. Recompute them for the edited layout.
 
 ### Review and audit
 
@@ -58,7 +64,6 @@ Working notes on what to build next and what might be worth cutting. Items are j
 ### Quality and operations
 
 - **Browser tests in the repo.** UI checks so far were ad hoc headless runs. A small Playwright suite for Compare, Review, Audit and tuning would catch layout and JavaScript regressions.
-- **Detect a stale server on port 8765.** Two sessions this project hit a leftover process serving old code. Starting the app should say the port is taken, or offer another port.
 - **Export checks:** a pre-export summary (packet sizes, category counts, unresolved flags) and an optional filename prefix.
 - **Accessibility pass** for the new tables and the stacked cards: table headers and scope, color-independent best-score marker, and keyboard access for the label buttons.
 
@@ -81,8 +86,7 @@ These are candidates, not recommendations to delete everything. Each has a cost 
 
 ## Suggested order
 
-1. Score published packets and add a stale-server warning (small, immediate value).
-2. Normalize the soft-score terms and refresh all comparison scores after review edits.
-3. Add packet-vs-packet preference labels, then re-run weight tuning against them.
-4. Add solver parity for the remaining soft terms.
-5. Decide the removals above using real-pool results rather than the demo pool.
+1. Score published packets (small, immediate value).
+2. Add packet-vs-packet preference labels, then re-run weight tuning against them.
+3. Add solver parity for the remaining soft terms.
+4. Decide the removals above using real-pool results rather than the demo pool.
