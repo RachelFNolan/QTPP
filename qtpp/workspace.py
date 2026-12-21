@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import copy
+import hashlib
 import io
 import json
 import math
@@ -45,6 +47,7 @@ from .judged_scorer import (
 from .weight_sweep import DEFAULT_FACTORS, sweep_weights, tune_weights
 from .label_store import DEFAULT_LABELS, append_label, label_summary, load_labels, pair_key
 from .review_marks import active_marks, append_mark, load_marks
+from .review_tags import CATEGORIES, MODEL_NAME, ReviewTagger, vocabulary
 from .scoring import PacketLayout, ScoreScales, SoftScore, SoftWeights, score_layouts
 from .family_suggest import suggested_tags
 from .similarity import SimilarityWeights, build_similarity, question_text
@@ -157,6 +160,8 @@ class Workspace:
         self._draft: QuestionSet | None = None
         self._review_errors: tuple[str, ...] = ()
         self._portable_marks: dict[str, dict[str, Any]] = {}
+        self._review_tagger = ReviewTagger()
+        self._review_tags_cache: dict[str, Any] | None = None
 
     def options(self) -> dict[str, Any]:
         return {
@@ -276,6 +281,7 @@ class Workspace:
     def _set_pool(self, pool: QuestionSet) -> dict[str, Any]:
         with self._lock:
             self._pool = pool
+            self._review_tags_cache = None
             self._template = None
             self._runs = []
             self._baseline = {}
@@ -286,6 +292,65 @@ class Workspace:
             self._review_errors = ()
             self._portable_marks = {}
             return self.pool_summary()
+
+    @staticmethod
+    def _review_tag_snapshot(pool: QuestionSet) -> tuple[str, list[tuple[str, str]]]:
+        records = sorted(
+            (
+                question.metadata.id,
+                question.metadata.topic.category,
+                question_text(question)
+                if question.metadata.topic.category.strip().casefold() in CATEGORIES else None,
+            )
+            for question in (*pool.tossups, *pool.bonuses)
+        )
+        encoded = json.dumps(records, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        key = hashlib.sha256(encoded).hexdigest()
+        return key, [(identity, text) for identity, _, text in records if text is not None]
+
+    def review_tags(self) -> dict[str, Any]:
+        with self._lock:
+            pool_key, inputs = self._review_tag_snapshot(self._require_pool())
+            if self._review_tags_cache and self._review_tags_cache["pool_key"] == pool_key:
+                return copy.deepcopy(self._review_tags_cache)
+
+        result: dict[str, Any] = {
+            "pool_key": pool_key,
+            "vocabulary": vocabulary(),
+            "status": "unavailable",
+            "error": None,
+            "questions": {},
+        }
+        try:
+            tags = self._review_tagger.suggest([text for _, text in inputs]) if inputs else []
+            if len(tags) != len(inputs):
+                raise ValueError("encoder returned an unexpected number of results")
+        except ImportError:
+            result["error"] = (
+                "Review tags require numpy and sentence-transformers. Install them with "
+                "pip install -r requirements-tags.txt, and provision the local model "
+                f"{MODEL_NAME} before retrying."
+            )
+        except (OSError, RuntimeError, ValueError, TypeError) as error:
+            result["error"] = (
+                f"Review tag model could not load or run ({type(error).__name__}). "
+                f"Provision a complete local copy of {MODEL_NAME}, check the optional "
+                "dependencies, and retry; automatic downloads are disabled."
+            )
+        else:
+            result["questions"] = {
+                identity: {
+                    kind: [item["tag"] for item in value[kind]]
+                    for kind in ("eras", "regions")
+                }
+                for (identity, _), value in zip(inputs, tags)
+            }
+            result["status"] = "ready"
+        if result["status"] == "ready":
+            with self._lock:
+                if self._pool is not None and self._review_tag_snapshot(self._pool)[0] == pool_key:
+                    self._review_tags_cache = copy.deepcopy(result)
+        return result
 
     def pool_summary(self) -> dict[str, Any]:
         with self._lock:
@@ -1454,6 +1519,7 @@ class Workspace:
             raise WorkspaceError(f"Invalid project: {error}") from error
         with self._lock:
             self._pool = staged._pool
+            self._review_tags_cache = None
             self._template = staged._template
             self._runs = staged._runs
             self._baseline = staged._baseline

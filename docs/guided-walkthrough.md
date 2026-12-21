@@ -27,6 +27,10 @@ your own pool. You do not need to prepare a CSV or template first.
    the penalty index uses 100 for the sampled random average (lower is better).
 4. **Review and arrange packets.** Use **Distribution Check** first, then
    **Review potential auto-detected conflicts**; question text is shown inline.
+   Choosing another packet returns to **Distribution Check**.
+   Experimental era and region suggestions appear per History, Literature and
+   Fine Arts question when the optional local model is available. **Edit tags**
+   changes them only for this browser tab; tags do not affect scoring.
    Keep concerns you want to address and dismiss prompts that are not concerns.
    Editor notes and ⚑ question marks are available there and in **Manual packet
    ordering and review**. Move questions in the manual tab or preview an optional

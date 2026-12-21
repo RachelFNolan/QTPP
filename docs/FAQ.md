@@ -53,8 +53,15 @@ Review suggestions are generated prompts based on topic metadata, layout, and
 existing text/topic similarity. They are not proof of an editorial problem.
 Find them in **Review potential auto-detected conflicts**; use **Distribution
 Check** for hard-rule checks and **Manual packet ordering and review** to move
-questions. Editor notes and question marks are available in both the conflicts
-and manual tabs.
+questions. Choosing another packet returns to **Distribution Check**; links to
+a specific concern or question open its relevant tab. Editor notes and
+question marks are available in both the conflicts and manual tabs.
+Era and region suggestions are experimental, local-model suggestions for
+individual History, Literature and Fine Arts questions; they can be wrong or
+absent. **Edit tags** adds or removes labels. Edits last only in this tab,
+including reloads restoring the same pool, and are not saved in project files
+or used for scoring. If the optional model is unavailable, Review displays an
+explanation; see the [setup instructions](./development.md#set-up-and-run).
 Question text is shown on each suggestion (use **Show question text** to
 collapse it). A question pair appears once, listing every reason, and your
 choice applies to the whole pair. **Keep as a concern** keeps it open;

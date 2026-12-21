@@ -34,6 +34,11 @@ exports, install the document dependencies:
 python3 -m pip install -r requirements-export.txt
 ```
 
+For optional local era and region suggestions in Review, install the tagger
+dependencies and model separately as described in the
+[development guide](./docs/development.md#set-up-and-run). The app does not
+download the model automatically.
+
 ## Documentation
 
 - [User guide](./docs/user-guide.md) — the complete

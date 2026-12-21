@@ -127,8 +127,9 @@ random-baseline percentages and referee score. Revalidate edits before exporting
 Use the three Review tabs to switch sections without scrolling past the others.
 The packet picker, status and **Recalculate and validate** remain shared. The
 selected tab stays active when you leave and return to Review in the same
-session; generating a new draft returns to Distribution Check. Arrow keys,
-Home and End also navigate the tabs.
+session. Choosing another packet or generating a new draft opens Distribution
+Check. Links to a specific concern or question still open its relevant tab.
+Arrow keys, Home and End also navigate the tabs.
 
 The conflict tab can filter active concerns by status, pair type and category.
 Results are paged so large drafts do not render every concern at once.
@@ -141,6 +142,15 @@ same-category questions, and matching tossup–bonus categories. These are
 prompts, not proof of an editorial problem, and the text/topic list does not
 detect every connection. Expand a question in a suggestion to inspect its full
 text and answer; bonus details include the lead-in, parts and answers.
+For History, Literature and Fine Arts questions, experimental era and region
+suggestions appear per question when the optional local model is available.
+There may be multiple labels or none; review them rather than treating them as
+facts. Use **Edit tags** to add or remove labels, even if the model is
+unavailable. Corrections last only in this browser tab (including reloads
+that restore the same pool); replacing the pool or closing the tab clears
+them. They are not saved in project files and never affect scoring or packet
+generation. The model runs locally and is not downloaded automatically; see
+the [setup instructions](./development.md#set-up-and-run).
 Question text is shown by default on suggestions, hard-rule references,
 dismissed items and the history overview; clear **Show question text** to
 collapse it. Each question pair appears once: when several reasons apply (for
@@ -167,10 +177,10 @@ packet. A hard conflict prevents the pair from sharing a packet in future
 drafts and reports infeasibility if the remaining pool cannot satisfy it.
 
 Use **Manual packet ordering and review** to inspect and move questions.
-Use the **Cards/Table** selector to switch packet presentation. The table
-shows category, detected era and region tags, question text, answer text and
-mark status. Cards and the table share the same move, mark and recalculation
-workflow.
+Use the **Cards/Table** selector to switch packet presentation. Both views
+show category and any detected era and region for each question. The table
+also shows question text, answer text and mark status. Cards and the table
+share the same move, mark and recalculation workflow.
 **Editor notes and question marks** is available in both this tab and the
 conflicts tab. An editor note can describe a packet or link one or two questions.
 Choose a question in the shared notes area or use its ⚑ button in the manual tab to open a
@@ -227,7 +237,8 @@ and decide how to handle uncertain pairs yourself.
 ## Save and reopen a project
 
 The browser automatically saves the pool, draft, review concerns, marks,
-settings and placement edits in its local IndexedDB storage. It asks whether
+settings and placement edits in its local IndexedDB storage. Era and region
+tag corrections are an exception: they are tab-session only. It asks whether
 to restore the saved project when the app is opened again at the same local
 address. Storage can be cleared by browser settings; save a separate copy
 when the work matters. Saving failures are shown in the workspace.

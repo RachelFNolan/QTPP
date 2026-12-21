@@ -42,7 +42,7 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             self._json_response({"error": "Cross-origin requests are not accepted."}, status=403)
             return
         try:
-            payload = self._read_json()
+            payload = self._read_json(allow_empty=route == "/api/review-tags")
             if route == "/api/import":
                 result = self.workspace.import_csv(
                     payload.get("csv", ""),
@@ -75,6 +75,10 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 result = self.workspace.rerun(payload)
             elif route == "/api/review":
                 result = self.workspace.review(payload.get("packets"))
+            elif route == "/api/review-tags":
+                if payload:
+                    raise WorkspaceError("Review tags does not accept request parameters.")
+                result = self.workspace.review_tags()
             elif route == "/api/suggest-swaps":
                 result = self.workspace.suggest_swaps(payload)
             elif route == "/api/audit":
@@ -104,14 +108,17 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
             return
         self._json_response(result)
 
-    def _read_json(self) -> dict[str, object]:
+    def _read_json(self, *, allow_empty: bool = False) -> dict[str, object]:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as error:
             raise WorkspaceError("Content-Length must be an integer.") from error
         if length < 0 or length > MAX_REQUEST_BYTES:
             raise WorkspaceError(f"Request body exceeds {MAX_REQUEST_BYTES} bytes.")
-        value = json.loads(self.rfile.read(length).decode("utf-8"))
+        raw = self.rfile.read(length)
+        if allow_empty and not raw:
+            return {}
+        value = json.loads(raw.decode("utf-8"))
         if not isinstance(value, dict):
             raise WorkspaceError("Request body must be a JSON object.")
         return value

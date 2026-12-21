@@ -62,8 +62,15 @@ function reviewHarness() {
   const start = source.indexOf("function renderReview() {");
   const end = source.indexOf("function percent(", start);
   assert.ok(start >= 0 && end > start);
+  const storage = new Map();
+  const sessionStorage = {
+    getItem(key) { return storage.get(key) ?? null; },
+    setItem(key, value) { storage.set(key, value); },
+    removeItem(key) { storage.delete(key); },
+  };
   const context = vm.createContext({
     state, byId, escapeHtml,
+    sessionStorage,
     document: { querySelector() { return null; }, querySelectorAll() { return []; } },
     updateChrome() {},
     reviewMessage() { return ""; },
@@ -80,7 +87,7 @@ function reviewHarness() {
     const event = { target: { closest(query) { return query === selector ? target : null; } } };
     for (const handler of byId(id).handlers.click) handler(event);
   };
-  return { state, suggestion, elements, context, click, byId };
+  return { state, suggestion, elements, context, click, byId, storage };
 }
 
 test("comparison displays index and percentage for the appropriate scorer", () => {
@@ -245,6 +252,182 @@ test("manual review can switch to a compact table", () => {
   assert.match(html, /Era \/ region/);
 });
 
+test("era and region tags belong to individual questions in Review", () => {
+  const h = reviewHarness();
+  const [tossup, bonus] = h.state.payload.draft.questions;
+  h.state.reviewTags = {
+    status: "ready", pool_key: "pool",
+    vocabulary: { eras: ["Early & modern"], regions: ["Europe <West>", "East Asia"] },
+    questions: { [tossup.id]: { eras: ["Early & modern"], regions: ["Europe <West>"] }, [bonus.id]: { eras: [], regions: ["East Asia"] } },
+    overrides: {},
+  };
+  const questions = { [tossup.id]: tossup, [bonus.id]: bonus };
+  h.context.renderReview();
+  assert.doesNotMatch(h.byId("packet-list").innerHTML, /packet-tag-summary/);
+
+  const tossupCard = h.context.renderQuestionCell(tossup.id, 0, "tossups", 0, questions);
+  const bonusCard = h.context.renderQuestionCell(bonus.id, 0, "bonuses", 0, questions);
+  assert.match(tossupCard, /Era: Early &amp; modern/);
+  assert.match(tossupCard, /Region: Europe &lt;West&gt;/);
+  assert.doesNotMatch(tossupCard, /East Asia/);
+  assert.match(bonusCard, /Region: East Asia/);
+  assert.doesNotMatch(bonusCard, /Era:|Early &amp; modern/);
+
+  const context = h.context.renderQuestionContext(tossup.id, questions);
+  assert.match(context, /Era: Early &amp; modern/);
+  assert.match(context, /Region: Europe &lt;West&gt;/);
+  h.state.showQuestionText = false;
+  h.state.tagEditor = tossup.id;
+  assert.match(h.context.renderQuestionContext(tossup.id, questions), /<details class="concern-question" open>/);
+  h.state.tagEditor = null;
+  const table = h.context.renderPacketTable(h.state.layouts[0], 0, questions);
+  assert.match(table, /Era: Early &amp; modern/);
+  assert.match(table, /Region: East Asia/);
+  h.state.reviewTags.questions[bonus.id].regions = [];
+  assert.doesNotMatch(h.context.renderQuestionCell(bonus.id, 0, "bonuses", 0, questions), /Era:|Region:/);
+  assert.match(h.context.renderQuestionCell(bonus.id, 0, "bonuses", 0, questions), /No suggested tags/);
+});
+
+test("tag corrections replace suggestions and are kept only in session storage", () => {
+  const h = reviewHarness();
+  h.state.reviewTags = {
+    status: "ready", pool_key: "pool-a",
+    vocabulary: { eras: ["Ancient", "Medieval"], regions: ["France"] },
+    questions: { "tu-1": { eras: ["Ancient"], regions: [] } }, overrides: {},
+  };
+  h.click("packet-list", "[data-tag-edit]", { dataset: { tagEdit: "tu-1" } });
+  assert.match(h.byId("packet-list").innerHTML, /data-tag-editor="tu-1"/);
+  assert.match(h.byId("packet-list").innerHTML, /value="Ancient" checked/);
+  assert.match(h.byId("packet-list").innerHTML, /value="Medieval">/);
+  const editor = {
+    dataset: { tagEditor: "tu-1" },
+    querySelectorAll() { return [{ dataset: { tagKind: "regions" }, value: "France" }]; },
+  };
+  h.click("packet-list", "[data-tag-save]", { closest() { return editor; } });
+  assert.deepEqual(JSON.parse(h.storage.get("qtpp-review-tags-v1")), {
+    pool_key: "pool-a", overrides: { "tu-1": { eras: [], regions: ["France"] } },
+  });
+  const html = h.context.renderQuestionTags(h.state.payload.draft.questions[0]);
+  assert.doesNotMatch(html, /Ancient/);
+  assert.match(html, /Region: France.*edited/);
+});
+
+test("tag suggestions restore only for the matching pool and ignore stale requests", async () => {
+  const h = reviewHarness();
+  h.storage.set("qtpp-review-tags-v1", JSON.stringify({
+    pool_key: "pool-a", overrides: { "tu-1": { eras: [], regions: [] } },
+  }));
+  const result = (pool_key) => ({
+    pool_key, status: "ready", vocabulary: { eras: ["Ancient"], regions: [] },
+    questions: { "tu-1": { eras: ["Ancient"], regions: [] } }, error: null,
+  });
+  let resolveFirst;
+  h.context.api = () => new Promise((resolve) => { resolveFirst = resolve; });
+  h.state.tagRequest = 0;
+  const first = h.context.requestReviewTags(true);
+  h.context.api = async () => result("pool-b");
+  await h.context.requestReviewTags(true);
+  resolveFirst(result("pool-a"));
+  await first;
+  assert.equal(h.state.reviewTags.pool_key, "pool-b");
+  assert.equal(Object.keys(h.state.reviewTags.overrides).length, 0);
+  h.context.api = async () => result("pool-a");
+  await h.context.requestReviewTags(true);
+  assert.equal(h.state.reviewTags.overrides["tu-1"].eras.length, 0);
+  assert.match(h.context.renderQuestionTags(h.state.payload.draft.questions[0]), /No tags \(edited\)/);
+});
+
+test("unavailable suggestions still allow editing and storage errors are visible", () => {
+  const h = reviewHarness();
+  h.state.reviewTags = {
+    status: "unavailable", error: "Install the local model", pool_key: "pool",
+    vocabulary: { eras: ["Ancient"], regions: ["France"] }, questions: {}, overrides: {},
+  };
+  h.context.renderReview();
+  assert.match(h.byId("review-summary").innerHTML, /Install the local model/);
+  assert.match(h.context.renderQuestionTags(h.state.payload.draft.questions[0]), /Edit tags/);
+  assert.equal(h.context.renderQuestionTags({ id: "x", category: "Science" }), "");
+  h.context.sessionStorage.setItem = () => { throw new Error("storage disabled"); };
+  const editor = { dataset: { tagEditor: "tu-1" }, querySelectorAll() { return []; } };
+  h.click("packet-list", "[data-tag-save]", { closest() { return editor; } });
+  assert.match(h.context.lastNotice.message, /Could not save session tags: storage disabled/);
+  assert.equal(h.state.reviewTags.overrides["tu-1"], undefined);
+});
+
+test("replacing a pool clears tab-only tag corrections", async () => {
+  const h = reviewHarness();
+  h.storage.set("qtpp-review-tags-v1", JSON.stringify({ pool_key: "old", overrides: {} }));
+  h.state.tagRequest = 0;
+  h.context.api = async () => ({
+    pool_key: "new", status: "ready", vocabulary: { eras: [], regions: [] }, questions: {}, error: null,
+  });
+  h.context.startReviewTags(false);
+  assert.equal(h.storage.has("qtpp-review-tags-v1"), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.state.reviewTags.pool_key, "new");
+});
+
+test("failure to clear old session tags remains visible after loading", async () => {
+  const h = reviewHarness();
+  h.state.tagRequest = 0;
+  h.context.sessionStorage.removeItem = () => { throw new Error("storage disabled"); };
+  h.context.api = async () => ({
+    pool_key: "new", status: "ready", vocabulary: { eras: [], regions: [] }, questions: {}, error: null,
+  });
+  h.context.startReviewTags(false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(h.context.renderTagStatus(), /Could not clear previous session tags: storage disabled/);
+});
+
+test("invalid saved tag corrections are reported instead of silently discarded", async () => {
+  const h = reviewHarness();
+  h.state.tagRequest = 0;
+  h.state.reviewTags = { status: "loading", overrides: {} };
+  h.storage.set("qtpp-review-tags-v1", JSON.stringify({
+    pool_key: "pool", overrides: { "tu-1": { eras: ["Unknown"], regions: [] } },
+  }));
+  h.context.api = async () => ({
+    pool_key: "pool", status: "ready", vocabulary: { eras: ["Ancient"], regions: [] },
+    questions: {}, error: null,
+  });
+  await h.context.requestReviewTags(true);
+  assert.match(h.context.renderTagStatus(), /Stored tag corrections are invalid/);
+});
+
+test("edits made during a failed retry remain intact", async () => {
+  const h = reviewHarness();
+  h.state.tagRequest = 0;
+  h.state.reviewTags = {
+    status: "unavailable", pool_key: "pool",
+    vocabulary: { eras: ["Ancient"], regions: [] }, questions: {}, overrides: {},
+  };
+  let reject;
+  h.context.api = () => new Promise((_resolve, fail) => { reject = fail; });
+  const pending = h.context.requestReviewTags();
+  h.state.reviewTags.overrides = { "tu-1": { eras: ["Ancient"], regions: [] } };
+  reject(new Error("network error"));
+  await pending;
+  assert.equal(h.state.reviewTags.overrides["tu-1"].eras[0], "Ancient");
+  assert.equal(h.state.reviewTags.status, "unavailable");
+});
+
+test("asynchronous tags update only tag elements without rerendering review forms", async () => {
+  const h = reviewHarness();
+  h.state.view = "review";
+  h.state.tagRequest = 0;
+  h.state.reviewTags = { status: "loading", overrides: {} };
+  const element = { dataset: { questionTags: "tu-1" }, innerHTML: "" };
+  h.context.document.querySelectorAll = (selector) => selector === "[data-question-tags]" ? [element] : [];
+  h.context.renderReview = () => { throw new Error("Review form was rerendered"); };
+  h.context.api = async () => ({
+    pool_key: "pool", status: "ready", vocabulary: { eras: ["Ancient"], regions: [] },
+    questions: { "tu-1": { eras: ["Ancient"], regions: [] } }, error: null,
+  });
+  await h.context.requestReviewTags();
+  assert.match(element.innerHTML, /Era: Ancient/);
+  assert.match(h.byId("review-tag-status").innerHTML, /experimental suggestions/);
+});
+
 test("affected packets persist and can be marked reviewed", () => {
   const h = reviewHarness();
   h.state.reviewNeeds = [0];
@@ -303,6 +486,34 @@ test("review tabs select one panel without rerendering or discarding shared inpu
   h.context.renderReview();
   assert.equal(h.state.reviewTab, "manual");
   assert.equal(h.byId("review-panel-manual").hidden, false);
+});
+
+test("choosing another packet returns to Distribution Check", () => {
+  const h = reviewHarness();
+  h.state.payload.draft.packets.push({ name: "Packet 2" });
+  h.state.payload.draft.packet_reviews.push({
+    tossups: { actual: 0, required: 1 }, bonuses: { actual: 0, required: 1 },
+    quotas: [], composition: [], errors: [], suggestions: [],
+  });
+  h.state.layouts.push({ tossups: [], bonuses: [] });
+  const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
+  const start = source.indexOf('byId("packet-list").addEventListener("change", (event) => {\n  const picker =');
+  const end = source.indexOf("\n});", start) + "\n});".length;
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(source.slice(start, end), h.context);
+
+  h.context.renderReview();
+  for (const [tab, packet] of [["conflicts", "1"], ["manual", "0"]]) {
+    h.context.setReviewTab(tab);
+    const picker = { value: packet };
+    const event = { target: { closest(selector) { return selector === "[data-review-packet]" ? picker : null; } } };
+    for (const handler of h.byId("packet-list").handlers.change) handler(event);
+    assert.equal(h.state.reviewPacket, Number(packet));
+    assert.equal(h.state.reviewTab, "distribution");
+    assert.equal(h.byId("review-panel-distribution").hidden, false);
+    assert.equal(h.byId(`review-panel-${tab}`).hidden, true);
+    assert.equal(h.byId("review-tab-distribution").attributes["aria-selected"], "true");
+  }
 });
 
 test("review tabs support arrow keys, Home and End", () => {

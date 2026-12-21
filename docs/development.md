@@ -38,6 +38,19 @@ python3 -m pip install -r requirements-export.txt
 `requirements-dev.txt` supplies optional solver, evaluation, and suggestion
 backends; `requirements-export.txt` enables PDF and DOCX document generation.
 
+For experimental era and region suggestions in Review, install the optional
+tagger dependencies and explicitly download the model once:
+
+```sh
+python3 -m pip install -r requirements-tags.txt
+python3 -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2')"
+```
+
+The download contacts Hugging Face for the model but sends no question text.
+Use the same Python environment and model cache when starting QTPP. Tagging
+itself is local-only and never downloads a missing model; Review reports when
+the dependencies or model are unavailable. Core features do not require them.
+
 ## Verify changes
 
 Run the Python test suite with:

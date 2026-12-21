@@ -72,6 +72,32 @@ class WorkspaceTests(unittest.TestCase):
         self.workspace = Workspace(templates_dir=tempfile.mkdtemp(), labels_path=Path(tempfile.mkdtemp()) / "labels.jsonl")
         self.workspace._set_pool(tiny_pool())
 
+    def test_review_tags_leave_project_draft_scores_and_json_export_unchanged(self) -> None:
+        self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1, "seed": 7,
+        })
+        project = json.loads(json.dumps(self.workspace.project()))
+        payload = json.loads(json.dumps(self.workspace._workspace_payload()))
+        exported = self.workspace.export({"formats": ["json"]})
+
+        class FakeTagger:
+            def suggest(self, texts):
+                return [
+                    {"eras": [{"tag": "Ancient", "score": .7}],
+                     "regions": [{"tag": "Italy", "score": .6}]}
+                    for _ in texts
+                ]
+
+        self.workspace._review_tagger = FakeTagger()
+        tags = self.workspace.review_tags()
+        self.assertEqual(tags["status"], "ready")
+        self.assertEqual(tags["questions"]["tu-1"], {"eras": ["Ancient"], "regions": ["Italy"]})
+        self.assertEqual(json.loads(json.dumps(self.workspace.project())), project)
+        self.assertEqual(json.loads(json.dumps(self.workspace._workspace_payload())), payload)
+        self.assertEqual(self.workspace.export({"formats": ["json"]}), exported)
+
     def test_project_round_trip_preserves_draft_and_rejects_bad_project(self) -> None:
         payload = self.workspace.generate({
             "template": tiny_template(), "packet_count": 1,

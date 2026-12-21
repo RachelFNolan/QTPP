@@ -31,6 +31,9 @@ const state = {
   reviewHistory: [],
   reviewFuture: [],
   reviewViewMode: "cards",
+  reviewTags: null,
+  tagRequest: 0,
+  tagEditor: null,
 };
 
 const titles = {
@@ -119,8 +122,9 @@ function showView(view, { focus = true } = {}) {
   window.scrollTo({ top: 0 });
 }
 
-function poolLoaded(pool, source = "") {
+function poolLoaded(pool, source = "", { restoreTagSession = false } = {}) {
   state.pool = pool;
+  startReviewTags(restoreTagSession);
   state.reviewTab = "distribution";
   state.poolSource = source;
   byId("pool-pill").textContent = `${pool.tossup_count} tossups · ${pool.bonus_count} bonuses`;
@@ -716,7 +720,7 @@ function renderReview() {
   }
   state.locations = questionLocations();
   state.swapPreviewPlaced = false;
-  summary.innerHTML = reviewMessage() + renderConcernsOverview() + renderMarksSummary();
+  summary.innerHTML = reviewMessage() + `<div id="review-tag-status">${renderTagStatus()}</div>` + renderConcernsOverview() + renderMarksSummary();
   if (state.dirty) {
     summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Unsaved placement edits.</strong> Recalculate and validate before export.</div>`);
   }
@@ -775,7 +779,6 @@ function renderReview() {
             </label>
           </span>
         </header>
-        ${renderPacketTagSummary(state.layouts[packetIndex], questions)}
         <div class="packet-body">
           ${state.reviewViewMode === "table"
             ? renderPacketTable(state.layouts[packetIndex], packetIndex, questions)
@@ -787,6 +790,79 @@ function renderReview() {
 }
 
 const REVIEW_TABS = ["distribution", "conflicts", "manual"];
+
+const TAG_SESSION_KEY = "qtpp-review-tags-v1";
+
+function startReviewTags(restoreSession = false) {
+  state.tagRequest = (state.tagRequest || 0) + 1;
+  state.tagEditor = null;
+  state.reviewTags = { status: "loading", vocabulary: null, questions: {}, overrides: {} };
+  if (!restoreSession) {
+    try { sessionStorage.removeItem(TAG_SESSION_KEY); }
+    catch (error) {
+      state.reviewTags.storageError = `Could not clear previous session tags: ${error.message}`;
+      setNotice(state.reviewTags.storageError, "error");
+    }
+  }
+  requestReviewTags(restoreSession);
+}
+
+async function requestReviewTags(restoreSession = false) {
+  const request = ++state.tagRequest;
+  const previous = state.reviewTags;
+  state.reviewTags = { ...previous, status: "loading", error: null };
+  refreshReviewTags();
+  try {
+    const result = await api("/api/review-tags", {});
+    if (request !== state.tagRequest) return;
+    let overrides = state.reviewTags.pool_key === result.pool_key ? state.reviewTags.overrides : {};
+    if (restoreSession) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(TAG_SESSION_KEY) || "null");
+        if (saved?.pool_key === result.pool_key) {
+          if (!saved.overrides || typeof saved.overrides !== "object" || Array.isArray(saved.overrides) ||
+              !Object.values(saved.overrides).every((value) =>
+                value && ["eras", "regions"].every((key) => Array.isArray(value[key]) &&
+                  value[key].every((label) => result.vocabulary[key].includes(label))))) {
+            throw new Error("Stored tag corrections are invalid.");
+          }
+          overrides = saved.overrides;
+        }
+      } catch (error) {
+        state.reviewTags.storageError = `Could not restore session tags: ${error.message}`;
+        setNotice(state.reviewTags.storageError, "error");
+      }
+    }
+    state.reviewTags = { ...result, overrides, storageError: state.reviewTags.storageError };
+  } catch (error) {
+    if (request !== state.tagRequest) return;
+    state.reviewTags = { ...state.reviewTags, status: "unavailable", error: error.message };
+  }
+  refreshReviewTags();
+}
+
+function refreshReviewTags() {
+  if (state.view !== "review" || !state.payload) return;
+  const status = byId("review-tag-status");
+  if (status) status.innerHTML = renderTagStatus();
+  const questions = Object.fromEntries(state.payload.draft.questions.map((question) => [question.id, question]));
+  document.querySelectorAll("[data-question-tags]").forEach((element) => {
+    const id = element.dataset.questionTags;
+    if (questions[id] && state.tagEditor !== id) element.innerHTML = renderTagContents(questions[id]);
+  });
+}
+
+function renderTagStatus() {
+  const tags = state.reviewTags;
+  if (!tags) return "";
+  const storageWarning = tags.storageError ? `<div class="review-banner warn" role="alert">${escapeHtml(tags.storageError)}</div>` : "";
+  if (tags.status === "loading") return storageWarning + '<div class="review-banner" role="status">Loading experimental era and region suggestions locally…</div>';
+  if (tags.status === "unavailable") {
+    return storageWarning + `<div class="review-banner warn" role="status"><strong>Era and region suggestions unavailable.</strong> ${escapeHtml(tags.error || "Try again after setting up the local model.")}
+      <button type="button" class="button secondary small" data-tag-retry>Retry</button></div>`;
+  }
+  return storageWarning + '<div class="review-banner">Era and region labels are experimental suggestions for History, Literature and Fine Arts. Edit them per question; changes last only in this browser tab and do not affect scoring.</div>';
+}
 
 function setReviewTab(tab, focus = false) {
   if (!REVIEW_TABS.includes(tab)) return;
@@ -1172,10 +1248,77 @@ function renderEditorNotes(packetIndex, questions) {
 function renderQuestionContext(id, questions) {
   const question = questions[id];
   if (!question) return "";
-  return `<details class="concern-question"${questionTextExpanded() ? " open" : ""}>
+  return `<details class="concern-question"${questionTextExpanded() || state.tagEditor === id || state.tagFocusId === id ? " open" : ""}>
     <summary>${escapeHtml(locationLabel(id))} · ${escapeHtml(answerPreview(question))}</summary>
-    <div class="question-context"><span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${renderQuestionText(question)}</div>
+    <div class="question-context"><span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${renderQuestionTags(question)}${renderQuestionText(question)}</div>
   </details>`;
+}
+
+function renderQuestionTags(question) {
+  const tags = state.reviewTags;
+  if (!tags || !["history", "literature", "fine arts"].includes(String(question.category).trim().toLowerCase())) return "";
+  return `<div class="question-tags" data-question-tags="${escapeHtml(question.id)}">${renderTagContents(question)}</div>`;
+}
+
+function renderTagContents(question) {
+  const tags = state.reviewTags;
+  const override = Object.hasOwn(tags.overrides || {}, question.id) ? tags.overrides[question.id] : null;
+  const suggested = Object.hasOwn(tags.questions || {}, question.id) ? tags.questions[question.id] : null;
+  const selected = override || suggested || { eras: [], regions: [] };
+  const labels = [["eras", "Era"], ["regions", "Region"]].flatMap(([key, name]) =>
+    (selected[key] || []).map((value) => ` <span class="topic-tag">${name}: ${escapeHtml(value)} <span class="tag-origin">(${override ? "edited" : "suggested"})</span></span>`)).join("");
+  const empty = !labels && tags.status === "ready" ? ` <span class="small muted-text">${override ? "No tags (edited)" : "No suggested tags"}</span>` : "";
+  if (!tags.vocabulary) return labels + empty;
+  const editing = state.tagEditor === question.id;
+  const button = ` <button type="button" class="link-button tag-edit-button" data-tag-edit="${escapeHtml(question.id)}" aria-expanded="${editing}">${editing ? "Close tags" : "Edit tags"}</button>`;
+  if (!editing) return labels + empty + button;
+  const fields = [["eras", "Eras"], ["regions", "Regions"]].map(([key, name]) =>
+    `<fieldset><legend>${name}</legend>${tags.vocabulary[key].map((value) =>
+      `<label><input type="checkbox" data-tag-kind="${key}" value="${escapeHtml(value)}"${(selected[key] || []).includes(value) ? " checked" : ""}> ${escapeHtml(value)}</label>`).join("")}</fieldset>`).join("");
+  return `${labels}${empty}${button}<div class="tag-editor" data-tag-editor="${escapeHtml(question.id)}">${fields}<button type="button" class="button secondary small" data-tag-save>Save tags</button> <span class="small muted-text">Saved only in this browser tab.</span></div>`;
+}
+
+function handleTagClick(event) {
+  if (event.target.closest("[data-tag-retry]")) {
+    requestReviewTags();
+    return;
+  }
+  const edit = event.target.closest("[data-tag-edit]");
+  if (edit) {
+    const id = edit.dataset.tagEdit;
+    state.tagEditor = state.tagEditor === id ? null : id;
+    state.tagFocusId = id;
+    renderReview();
+    state.tagFocusId = null;
+    const selector = state.tagEditor ? "[data-tag-editor]" : "[data-tag-edit]";
+    const target = [...document.querySelectorAll(selector)].find((item) =>
+      (item.dataset.tagEditor || item.dataset.tagEdit) === id && !item.closest("[hidden], details:not([open])"));
+    if (state.tagEditor) target?.querySelector("input")?.focus(); else target?.focus();
+    return;
+  }
+  const save = event.target.closest("[data-tag-save]");
+  if (!save) return;
+  const editor = save.closest("[data-tag-editor]");
+  const id = editor.dataset.tagEditor;
+  const selected = { eras: [], regions: [] };
+  editor.querySelectorAll("input[data-tag-kind]:checked").forEach((input) => {
+    if (selected[input.dataset.tagKind]) selected[input.dataset.tagKind].push(input.value);
+  });
+  const overrides = { ...state.reviewTags.overrides, [id]: selected };
+  try {
+    sessionStorage.setItem(TAG_SESSION_KEY, JSON.stringify({ pool_key: state.reviewTags.pool_key, overrides }));
+  } catch (error) {
+    setNotice(`Could not save session tags: ${error.message}`, "error");
+    return;
+  }
+  state.reviewTags.overrides = overrides;
+  state.tagEditor = null;
+  state.tagFocusId = id;
+  renderReview();
+  state.tagFocusId = null;
+  [...document.querySelectorAll("[data-tag-edit]")].find((item) =>
+    item.dataset.tagEdit === id && !item.closest("[hidden], details:not([open])"))?.focus();
+  setNotice("Tags saved for this browser tab.", "success");
 }
 
 function renderQuestionText(question) {
@@ -1244,18 +1387,6 @@ function formatText(value) {
   return escapeHtml(value).replace(/&lt;(\/?)(b|i|u)&gt;/gi, "<$1$2>");
 }
 
-// Tossup N and bonus N share a grid row so numbered pairs line up.
-function renderPacketTagSummary(layout, questions) {
-  const ids = [...layout.tossups, ...layout.bonuses];
-  const eras = [...new Set(ids.map((id) => questions[id]?.era).filter(Boolean))];
-  const regions = [...new Set(ids.map((id) => questions[id]?.region).filter(Boolean))];
-  if (!eras.length && !regions.length) return "";
-  return `<div class="small muted-text packet-tag-summary">
-    ${eras.length ? `<span><strong>Eras:</strong> ${eras.map(escapeHtml).join(", ")}</span>` : ""}
-    ${regions.length ? `<span><strong>Regions:</strong> ${regions.map(escapeHtml).join(", ")}</span>` : ""}
-  </div>`;
-}
-
 function renderPacketTable(layout, packetIndex, questions) {
   const rows = [];
   const max = Math.max(layout.tossups.length, layout.bonuses.length);
@@ -1272,7 +1403,7 @@ function renderPacketTable(layout, packetIndex, questions) {
       rows.push(`<tr data-qid="${escapeHtml(id)}" tabindex="-1">
         <td>${type} ${index + 1}</td>
         <td>${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</td>
-        <td>${escapeHtml(question.era || "—")} / ${escapeHtml(question.region || "—")}</td>
+        <td>${renderQuestionTags(question) || "—"}</td>
         <td>${escapeHtml(questionText)}</td>
         <td>${escapeHtml(answer)}</td>
         <td>${marksTouching(id).length ? "⚑ Marked" : "—"}</td>
@@ -1285,6 +1416,7 @@ function renderPacketTable(layout, packetIndex, questions) {
   </table>`;
 }
 
+// Tossup N and bonus N share a grid row so numbered pairs line up.
 function renderPacketRows(layout, packetIndex, questions) {
   const rows = Math.max(layout.tossups.length, layout.bonuses.length);
   let html = `<h4 class="column-head">tossups · ${layout.tossups.length}</h4><h4 class="column-head">bonuses · ${layout.bonuses.length}</h4>`;
@@ -1307,7 +1439,7 @@ function renderQuestionCell(id, index, type, packetIndex, questions) {
   return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}" data-drag-id="${escapeHtml(id)}" data-drag-type="${type}" data-drag-from="${packetIndex}" draggable="true" tabindex="-1"><div class="question-row">
       <span class="question-number">${String(index + 1).padStart(2, "0")}</span>
       <div class="question-main">
-        <span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${badge}
+        <span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${renderQuestionTags(question)}${badge}
         ${body}
       </div>
       <div class="question-actions">
@@ -1538,6 +1670,8 @@ function handleMarkClick(event) {
 }
 byId("packet-list").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", handleMarkClick);
+byId("packet-list").addEventListener("click", handleTagClick);
+byId("review-summary").addEventListener("click", handleTagClick);
 byId("review-summary").addEventListener("click", (event) => {
   const reviewed = event.target.closest("[data-review-needs-clear]");
   if (reviewed) {
@@ -2255,6 +2389,7 @@ byId("packet-list").addEventListener("change", (event) => {
   const picker = event.target.closest("[data-review-packet]");
   if (picker) {
     state.reviewPacket = Number(picker.value);
+    state.reviewTab = "distribution";
     renderReview();
     return;
   }
@@ -2829,7 +2964,7 @@ async function flushAutosave() {
   }
 }
 
-async function restoreProject(project) {
+async function restoreProject(project, { restoreTagSession = false } = {}) {
   if (!project || project.format !== "qtpp-project" || project.version !== 1 ||
       !project.ui || typeof project.ui !== "object" || !project.ui.controls ||
       typeof project.ui.controls !== "object" || Array.isArray(project.ui.controls) ||
@@ -2878,7 +3013,7 @@ async function restoreProject(project) {
   const result = await api("/api/restore-project", { project: project.workspace });
   state.payload = null;
   state.layouts = null;
-  poolLoaded(result.pool, project.ui.source || "Restored project");
+  poolLoaded(result.pool, project.ui.source || "Restored project", { restoreTagSession });
   if (project.workspace.template) loadTemplateForm(project.workspace.template);
   for (const type of ["tossup", "bonus"]) {
     byId(`${type}-quota-list`).innerHTML = project.ui.quotas[type].map(quotaRow).join("");
@@ -2953,7 +3088,7 @@ initialize().then(async () => {
   updateChrome();
   try {
     const saved = await projectStore("readonly");
-    if (saved && window.confirm("Restore the locally saved QTPP project?")) await restoreProject(saved);
+    if (saved && window.confirm("Restore the locally saved QTPP project?")) await restoreProject(saved, { restoreTagSession: true });
   } catch (error) {
     setNotice(`Could not restore the locally saved project: ${error.message}`, "error");
   }

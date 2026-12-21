@@ -236,6 +236,25 @@ the results for review, then use `load_time_place_tags(...)` and pass the
 returned tags to `build_similarity` with nonzero `era_penalty` and/or
 `region_penalty` to use them.
 
+Review's era and region suggestions are separate from that utility and from
+scoring. `POST /api/review-tags` returns the experimental seven-era,
+22-region ontology and local-model suggestions for History, Literature and
+Fine Arts questions, or an explicit unavailable status. The model uses
+sanitized question text and primary answers, treating a bonus as one question.
+Its relative scores are not calibrated probabilities and are not displayed.
+An earlier held-out check covered only 100 History questions; accuracy for
+other categories has not been established. Browser edits are session-only and
+are neither supplied to scoring nor included in project or packet exports.
+
+The available eras are Ancient, Medieval, Early modern, Revolutionary and
+industrial age, Imperial age and World War I, Interwar and World War II, and
+Postwar to present. The regions are United States, Canada, Latin America,
+British Isles, France, Germany and Central Europe, Italy, Iberia, Low Countries
+and Scandinavia, Russia and the Soviet Union, Eastern Europe and the Balkans,
+Ancient/Classical Mediterranean, Egypt and North Africa, Sub-Saharan Africa,
+Southwest Asia, India and South Asia, China, Japan, Korea, Southeast Asia,
+Central Asia and the Steppe, and Australia and the Pacific.
+
 ## Similarity calibration
 
 Calibration fixtures and utilities live under `calibration/`. The reviewed
