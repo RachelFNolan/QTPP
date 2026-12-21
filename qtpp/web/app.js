@@ -38,14 +38,12 @@ const titles = {
   configure: "Configure packet rules",
   compare: "Generate packets",
   review: "Review and arrange packets",
-  audit: "Investigate packet composition",
   export: "Export packet files",
 };
 const demoStages = [
   ["configure", "Choose a ready-to-use template and packet count."],
   ["compare", "Generate a draft. Advanced options allow you to compare alternatives."],
   ["review", "Use Distribution Check, review auto-detected conflicts, then arrange packets."],
-  ["audit", "Ask a composition question and review the evidence and likely conflicts."],
   ["export", "Download the reviewed packet files."],
 ];
 
@@ -566,6 +564,22 @@ function updateRunState(payload, preserveReviewNeeds = false) {
   scheduleAutosave();
 }
 
+function scoreIndex(value, baselineMean) {
+  if (!Number.isFinite(value) || !Number.isFinite(baselineMean) || baselineMean <= 1e-12) return null;
+  return value * 100 / baselineMean;
+}
+
+function formatScoreIndex(value, baselineMean) {
+  const index = scoreIndex(value, baselineMean);
+  return index === null ? "Unavailable" : index.toFixed(2);
+}
+
+function selectedScoreBaseline() {
+  const payload = state.payload;
+  const run = payload?.runs?.find((item) => item.index === payload.selected_run);
+  return payload?.baseline?.[run?.similarity_id]?.mean;
+}
+
 function comparisonScore(run, yardstick) {
   if (yardstick === "own") {
     return run.index === state.payload.selected_run ? state.payload.draft.report.score : run.score;
@@ -580,10 +594,18 @@ function percentBetter(value) {
   return `${points >= 0 ? "" : "−"}${Math.abs(points).toFixed(1)}%`;
 }
 
-// Higher is better for the ranking value; penalties use per-term random-baseline scales.
+// Higher is better for the ranking value.
 function rankingValue(run, yardstick) {
-  if (yardstick === "referee") return run.normalized.referee;
-  if (yardstick === "own") return -Number(comparisonScore(run, "own").total);
+  const { baseline, yardsticks } = state.payload;
+  if (yardstick === "referee") {
+    if (yardsticks.some((item) => scoreIndex(0, baseline[item.id]?.mean) === null)) return null;
+    return run.normalized.referee;
+  }
+  if (yardstick === "own") {
+    const index = scoreIndex(comparisonScore(run, "own").total, baseline[run.similarity_id]?.mean);
+    return index === null ? null : -index;
+  }
+  if (scoreIndex(0, baseline[yardstick]?.mean) === null) return null;
   return run.normalized.improvement[yardstick];
 }
 
@@ -601,8 +623,9 @@ function renderComparison() {
   if (!state.yardstick || !valid(state.yardstick)) state.yardstick = "referee";
   const yardstick = state.yardstick;
   const scored = runs.map((run) => ({ run, score: comparisonScore(run, yardstick), value: rankingValue(run, yardstick) }));
-  const bestValue = Math.max(...scored.map((item) => item.value));
-  const ranked = [...scored].sort((a, b) => b.value - a.value);
+  const rankable = scored.every((item) => Number.isFinite(item.value));
+  const bestValue = rankable ? Math.max(...scored.map((item) => item.value)) : null;
+  const ranked = rankable ? [...scored].sort((a, b) => b.value - a.value) : scored;
   const yardstickName = yardstick === "referee" ? "the referee (all selected scorers)"
     : yardstick === "own" ? "" : yardsticks.find((item) => item.id === yardstick)?.name;
   const samples = Object.values(baseline)[0]?.samples ?? 0;
@@ -611,41 +634,46 @@ function renderComparison() {
   explainer.innerHTML = `
     <h3>How to read these results</h3>
     <ul class="small">
-      <li><strong>Penalty (lower is better)</strong>${helpTip("Each raw term is divided by its mean on random layouts that obey the same hard rules, then multiplied by its weight. Weights therefore express relative importance; zero disables a term.")} adds three parts: adjacent same-category pairs, similarity within a packet, and similarity between nearby questions. Each is normalized to its scorer's random-layout mean before applying the weight.</li>
-      <li><strong>% better than random (higher is better)</strong>${helpTip("Compares this penalty with random layouts that obey the same hard rules and use the same scorer. 0% matches the random baseline; 100% is a zero penalty. This normalized value can be compared across scorers.")} compares the penalty with ${samples} random layouts that obey the same hard rules, scored by the same scorer. 0% is no better than random, 100% is a zero penalty. Because it is relative to each scorer's own baseline, it is comparable across scorers.</li>
+      <li><strong>Penalty index (lower is better)</strong>${helpTip("The weighted soft penalty divided by its random-layout mean, multiplied by 100. It measures adjacency, same-packet similarity and nearby similarity; it is not an editorial quality grade.")} uses 100 for the average penalty across ${samples} random layouts with the same hard rules. An index of 30 is 70% below that average; values above 100 are worse than random. The index is unavailable when the random penalty is zero.</li>
+      <li><strong>% improvement over random (higher is better)</strong>${helpTip("Compares the penalty with random layouts that obey the same hard rules and use the same scorer. 0% matches random; 100% is a zero penalty; a negative percentage is worse than random.")} uses the same baseline: 0% matches random and negative percentages are worse than random. This is a comparison of measured penalties, not a count of editorial issues.</li>
       <li><strong>Referee${helpTip("Average of the percentage better than random across selected scorers. No solver optimizes this average directly.")}:</strong> the average % better than random across all selected scorers. No solver optimizes it directly, so it avoids favoring the scorer a build was tuned for. ${multiScorer ? "Choose a single scorer below to rank by it instead." : "With one scorer selected it equals that scorer's % better than random."}</li>
       <li>Hard rules are enforced regardless of score. Equal results are all marked best. Random baselines use the seed and ${samples} samples; more samples give a steadier baseline.</li>
     </ul>
-    <div class="field-row yardstick-row"><label for="yardstick">Rank builds by ${helpTip("Choose the measure used to order build results. Referee averages improvement over random across selected scorers; a single scorer uses that scorer's improvement; normalized penalty compares the weighted terms directly.")}</label>
+    <div class="field-row yardstick-row"><label for="yardstick">Rank builds by ${helpTip("Choose the measure used to order build results. Referee averages improvement over random across selected scorers; a single scorer uses that scorer's improvement; own index compares each build with its own scorer's random baseline.")}</label>
       <select id="yardstick">
         <option value="referee" ${yardstick === "referee" ? "selected" : ""}>Referee: average % better than random</option>
         ${multiScorer ? yardsticks.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === yardstick ? "selected" : ""}>${escapeHtml(item.name)} only</option>`).join("") : ""}
-        <option value="own" ${yardstick === "own" ? "selected" : ""}>Each build's normalized penalty</option>
+        <option value="own" ${yardstick === "own" ? "selected" : ""}>Each build's penalty index</option>
       </select></div>`;
 
-  const header = yardstick === "own"
-      ? `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong> with penalty ${Number(ranked[0].score.total).toFixed(2)}.</div>`
-      : `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong>, ${percentBetter(bestValue)} better than random on ${escapeHtml(yardstickName)}.</div>`;
+  const header = !rankable
+    ? `<div class="best-summary">Ranking unavailable: a required random baseline is zero or missing.</div>`
+    : yardstick === "own"
+      ? `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong> with penalty index ${(-bestValue).toFixed(2)}.</div>`
+      : `<div class="best-summary"><strong>Best: ${escapeHtml(solverLabel(ranked[0].run))} · ${escapeHtml(ranked[0].run.similarity)}</strong>, ${percentBetter(bestValue)} improvement over random on ${escapeHtml(yardstickName)}.</div>`;
 
   host.innerHTML = header + scored.map(({ run, score, value }) => {
     const selected = run.index === state.payload.selected_run;
-    const isBest = Math.abs(value - bestValue) < 1e-9 && runs.length > 1;
-    const rank = ranked.findIndex((item) => item.run === run) + 1;
-    const gap = (bestValue - value) * 100;
-    const penaltyLabel = yardstick === "referee" || yardstick === "own" ? `${run.similarity} penalty` : "penalty";
+    const isBest = rankable && Math.abs(value - bestValue) < 1e-9 && runs.length > 1;
+    const rank = rankable ? ranked.findIndex((item) => item.run === run) + 1 : null;
+    const gap = rankable ? (bestValue - value) * 100 : null;
+    const scorerId = yardstick === "referee" || yardstick === "own" ? run.similarity_id : yardstick;
+    const mean = baseline[scorerId]?.mean;
+    const index = scoreIndex(score.total, mean);
+    const penaltyLabel = yardstick === "referee" || yardstick === "own" ? `${run.similarity} penalty index` : "penalty index";
     const heading = yardstick === "referee" ? "Referee" : yardstick === "own" ? "Own scorer" : "On this scorer";
     return `<article class="result-card ${selected ? "selected" : ""} ${isBest ? "best" : ""}">
       <div class="result-head"><strong>${escapeHtml(solverLabel(run))} · ${escapeHtml(run.similarity)}</strong>
         <span class="badges">${isBest ? '<span class="pill best-pill">★ Best score</span>' : ""}${selected ? '<span class="pill good">Reviewing</span>' : ""}</span></div>
       <div class="score-pair">
-        ${yardstick === "own" ? "" : `<div class="score-block"><div class="score">${percentBetter(value)}</div><small>better than random · ${heading}${helpTip("Normalized improvement over a random baseline using the same hard rules and scorer. Higher is better; the referee averages this value over selected scorers.")}</small>
-          ${runs.length > 1 ? `<div class="rank">${isBest ? "Best of " + runs.length : `${gap.toFixed(1)} points behind best · rank ${rank} of ${runs.length}`}</div>` : ""}</div>`}
-        <div class="score-block"><div class="score">${Number(score.total).toFixed(2)}</div><small>${escapeHtml(penaltyLabel)} · lower is better${helpTip("Sum of the normalized, weighted adjacency, same-packet similarity, and nearby similarity terms. It is a soft preference, not a hard-rule check.")}</small></div>
+        <div class="score-block"><div class="score">${yardstick === "own" ? (index === null ? "Unavailable" : percentBetter(1 - index / 100)) : (Number.isFinite(value) ? percentBetter(value) : "Unavailable")}</div><small>improvement over random · ${heading}${helpTip("Higher is better; negative means worse than random. The referee averages this value over selected scorers.")}</small>
+          ${rankable && runs.length > 1 && yardstick !== "own" ? `<div class="rank">${isBest ? "Best of " + runs.length : `${gap.toFixed(1)} points behind best · rank ${rank} of ${runs.length}`}</div>` : ""}</div>
+        <div class="score-block"><div class="score">${formatScoreIndex(score.total, mean)}</div><small>${escapeHtml(penaltyLabel)} · random = 100 · lower is better${helpTip("Weighted penalty divided by this scorer's mean random penalty, multiplied by 100. It is a soft preference, not a hard-rule check.")}</small>${index === null ? "<div class=\"small\">Random baseline is zero or missing.</div>" : yardstick === "referee" && multiScorer ? `<div class="small">${percentBetter(1 - index / 100)} improvement on this scorer</div>` : ""}</div>
       </div>
       <div class="score-detail">
-        <span>Adjacency${helpTip("Normalized, weighted count of adjacent tossup or bonus pairs in the same broad category within a packet.")}<br>${Number(score.adjacent_category).toFixed(2)}</span>
-        <span>Same packet${helpTip("Normalized, weighted pairwise similarity for all questions in each packet, including tossup-bonus pairs.", "tip-left")}<br>${Number(score.same_packet).toFixed(2)}</span>
-        <span>Nearby${helpTip("Normalized, weighted similarity between questions within the nearby window, divided by their distance. Tossups and bonuses are evaluated separately.", "tip-left")}<br>${Number(score.nearby).toFixed(2)}</span>
+        <span>Adjacency${helpTip("Contribution to the penalty index from adjacent same-category pairs.")}<br>${formatScoreIndex(score.adjacent_category, mean)}</span>
+        <span>Same packet${helpTip("Contribution to the penalty index from pairwise similarity within packets.", "tip-left")}<br>${formatScoreIndex(score.same_packet, mean)}</span>
+        <span>Nearby${helpTip("Contribution to the penalty index from similarity within the nearby window.", "tip-left")}<br>${formatScoreIndex(score.nearby, mean)}</span>
       </div>
       <p class="result-meta">${Number(run.seconds).toFixed(2)}s · seed ${run.seed} · ${run.leftover_count} leftover</p>
       <button class="button secondary small" data-select-run="${run.index}" ${selected ? "disabled" : ""}>${selected ? "Selected for review" : "Review this result"}</button>
@@ -690,7 +718,7 @@ function renderReview() {
   state.swapPreviewPlaced = false;
   summary.innerHTML = reviewMessage() + renderConcernsOverview() + renderMarksSummary();
   if (state.dirty) {
-    summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Unsaved placement edits.</strong> Recalculate and validate before audit or export.</div>`);
+    summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Unsaved placement edits.</strong> Recalculate and validate before export.</div>`);
   }
   const questions = Object.fromEntries(state.payload.draft.questions.map((question) => [question.id, question]));
   const packets = state.payload.draft.packets;
@@ -1168,20 +1196,24 @@ function renderSwapPreview(questions, key = null) {
   if (key !== null) state.swapPreviewPlaced = true;
   const { suggestions, total = suggestions.length, manual_candidates: manual = [] } = state.swapPreview;
   const packetName = (number) => state.payload.draft.packets[number - 1]?.name || `Packet ${number}`;
-  const scoreText = (change) => change < 0 ? `improves the soft score by ${Math.abs(change).toFixed(2)}`
-    : change > 0 ? `worsens the soft score by ${change.toFixed(2)}` : "leaves the soft score unchanged";
+  const mean = selectedScoreBaseline();
+  const scoreText = (change) => {
+    const index = scoreIndex(change, mean);
+    if (index === null) return "Penalty index change unavailable: random baseline is zero or missing.";
+    return `Penalty index change ${index > 0 ? "+" : ""}${index.toFixed(2)} (${index < 0 ? "lower is better" : index > 0 ? "higher is worse" : "unchanged"})`;
+  };
   const manualRows = manual.map((entry) => entry.candidates.length ? `<li>Instead of ${escapeHtml(locationLabel(entry.moving))}, consider swapping it by hand with:
     <ul>${entry.candidates.map((item) => `<li>${item.packet ? escapeHtml(locationLabel(item.id)) : "Unassigned"} · ${escapeHtml(answerPreview(questions[item.id]))} <span class="muted-text">(${escapeHtml(item.reason)})</span></li>`).join("")}</ul>
     ${entry.total > entry.candidates.length ? `<span class="small muted-text">${entry.total - entry.candidates.length} more not shown.</span>` : ""}</li>` : "").join("");
   const more = total > suggestions.length && suggestions.length < 20
     ? `<button type="button" class="button secondary small" data-swap-more>Show more (${Math.min(total, 20) - suggestions.length} more)</button>` : "";
   return `<div class="review-banner"><strong>Suggested swaps</strong>
-    ${suggestions.length ? "<p>These pass the current hard rules, best soft score first. A lower soft score is better. Review the affected packets for new concerns; nothing changes until you apply a swap.</p>" : ""}
+    ${suggestions.length ? "<p>These pass the current hard rules, best penalty first. The estimated index change includes current soft pair preferences; the recalculated index after applying may differ. Review the affected packets for new concerns; nothing changes until you apply a swap.</p>" : ""}
     ${suggestions.length ? `<ul>${suggestions.map((item, index) => `<li>
       Swap ${escapeHtml(locationLabel(item.moving))} (${escapeHtml(answerPreview(questions[item.moving]))})
       with ${escapeHtml(locationLabel(item.replacement))} (${escapeHtml(answerPreview(questions[item.replacement]))}).
       <span class="small muted-text">${item.from_packet === item.to_packet ? `Within ${escapeHtml(packetName(item.from_packet))}` : `Moves between ${escapeHtml(packetName(item.from_packet))} and ${escapeHtml(packetName(item.to_packet))}`}.</span>
-      <strong class="swap-delta">Soft score change ${item.score_change > 0 ? "+" : ""}${Number(item.score_change).toFixed(2)}</strong> <span class="small muted-text">(${scoreText(item.score_change)})</span>
+      <strong class="swap-delta">${scoreText(item.score_change)}</strong>
       ${item.impact.map((impact) => {
         const name = packetName(impact.packet);
         const recorded = Object.values(state.concerns).filter((concern) => concern.packet === impact.packet - 1 && ["confirmed", "unreviewed"].includes(concern.status));
@@ -1197,9 +1229,13 @@ function renderLastSwap() {
   const swap = state.lastSwap;
   if (!swap || state.dirty || swap.after !== JSON.stringify(state.layouts)) return "";
   const now = Number(state.payload.draft.report.score.total);
-  const change = now - swap.beforeScore;
+  const mean = selectedScoreBaseline();
+  const change = scoreIndex(now - swap.beforeScore, mean);
+  const score = change === null
+    ? "Penalty index unavailable: random baseline is zero or missing."
+    : `Penalty index ${formatScoreIndex(swap.beforeScore, mean)} → ${formatScoreIndex(now, mean)} (${change > 0 ? "+" : ""}${change.toFixed(2)}; lower is better).`;
   return `<div class="review-banner good last-swap"><strong>Swap applied.</strong>
-    Soft score ${swap.beforeScore.toFixed(2)} → ${now.toFixed(2)} (${change > 0 ? "+" : ""}${change.toFixed(2)}; lower is better). Recheck the affected packets for new concerns.
+    ${score} Recheck the affected packets for new concerns.
     <button type="button" class="button secondary small" data-undo-swap>Undo swap</button></div>`;
 }
 
@@ -1721,74 +1757,7 @@ byId("packet-list").addEventListener("input", (event) => {
   }
 });
 
-function renderConflictSide(question) {
-  const heading = `${question.type === "tossup" ? "Tossup" : "Bonus"} ${question.number}`;
-  const body = question.type === "tossup"
-    ? `<p>${formatText(question.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(question.answer)}</p>`
-    : `<p>${formatText(question.leadin)}</p>${question.parts.map((part, index) => `<p><b>[${index + 1}]</b> ${formatText(part.question)}</p><p class="answer-text"><b>ANSWER:</b> ${formatText(part.answer)}</p>`).join("")}`;
-  return `<div class="conflict-side"><h5>${heading}</h5><span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${body}</div>`;
-}
-
-function renderAudit(result) {
-  const host = byId("audit-results");
-  if (result.needs_clarification) {
-    host.innerHTML = `<article class="card audit-card"><h3>Could not interpret that request</h3><p>${escapeHtml(result.clarification)}</p></article>`;
-    return;
-  }
-  const hardErrors = result.hard_errors.length
-    ? `<div class="review-banner error"><strong>Hard-rule violations</strong><ul>${result.hard_errors.map((error) => `<li>${escapeHtml(error)}</li>`).join("")}</ul></div>`
-    : `<div class="review-banner good"><strong>No hard-rule violations</strong> · ${result.leftover_count} unassigned questions</div>`;
-  const distribution = result.composition.map((item) => `
-    <article class="card audit-card">
-      <h3>${escapeHtml(item.label)} composition</h3>
-      <p>${item.pool_target_count} of ${item.pool_eligible_count} tagged pool questions (${percent(item.pool_share)}), from ${item.pool_scoped_count} in scope. Across assigned packets, ${item.packet_target_count} of ${item.packet_eligible_count} tagged questions matched. Tag coverage: ${percent(item.tag_coverage)}. ${escapeHtml(item.note)}</p>
-      <div class="audit-table-wrap"><table class="audit-table">
-        <thead><tr><th>Packet</th><th>Matched</th><th>Tagged</th><th>In scope</th><th>Coverage</th><th>Share</th><th>vs pool</th><th>vs peer mean</th><th>Questions</th></tr></thead>
-        <tbody>${item.packets.map((packet) => `<tr>
-          <td>${packet.packet}</td><td>${packet.target_count}</td><td>${packet.eligible_count}</td><td>${packet.scoped_count}</td>
-          <td>${percent(packet.tag_coverage)}</td><td>${percent(packet.share)}</td><td class="delta">${signedPercent(packet.difference_from_pool)}</td>
-          <td class="delta">${signedPercent(packet.difference_from_peer_mean)}</td>
-          <td>${packet.question_ids.map(escapeHtml).join(", ") || "—"}</td>
-        </tr>`).join("")}</tbody>
-      </table></div>
-    </article>`).join("");
-  const conflicts = result.likely_conflicts.length
-    ? `<div class="conflict-list">${result.likely_conflicts.map((item) => `
-      <div class="conflict-row"><strong>Packet ${item.packet}</strong>
-        <span>${escapeHtml(item.reason)}</span>
-        <em>${Number(item.similarity).toFixed(3)}</em>
-        <div class="conflict-pair">${renderConflictSide(item.first)}${renderConflictSide(item.second)}</div>
-        <div class="label-actions" role="group" aria-label="Your judgment of this pair" data-first="${escapeHtml(item.first_id)}" data-second="${escapeHtml(item.second_id)}">
-          ${[["similar", "Too similar"], ["different", "Fine together"], ["borderline", "Unsure"]].map(([value, text]) =>
-            `<button type="button" class="button small secondary" data-label="${value}" aria-pressed="${item.saved_label === value}">${text}</button>`).join("")}
-          <span class="label-status small muted-text" aria-live="polite">${item.saved_label ? "Saved" : ""}</span>
-        </div></div>`).join("")}</div>`
-    : `<p>No candidate conflicts were found in the current layout.</p>`;
-  state.locations = questionLocations();
-  const openMarks = (result.marks || []).filter((mark) => mark.status === "open");
-  const markCard = openMarks.length
-    ? `<article class="card audit-card"><h3>Your marked conflicts (${openMarks.length})</h3>
-      <ul class="mark-audit-list">${openMarks.map((mark) => `<li>${escapeHtml(locationLabel(mark.question_id))}${mark.other_id ? ` ↔ ${escapeHtml(locationLabel(mark.other_id))}` : ""}${mark.note ? ` — ${escapeHtml(mark.note)}` : ""}</li>`).join("")}</ul>
-      <p class="small muted-text">Marks are saved in <code>calibration/review_marks.jsonl</code> and edited on the Review page.</p></article>`
-    : "";
-  host.innerHTML = `${hardErrors}${markCard}${distribution}
-    <article class="card audit-card"><h3>Likely conflicts to review</h3>
-      <p>Top pairwise similarity candidates and adjacent same-category tossups. These are review signals, not automatic errors. Your judgments are saved to <code>calibration/labels.jsonl</code> (IDs and hashes only, no question text) to calibrate similarity scorers over time.</p>
-      ${conflicts}
-      <div class="rerun-panel">
-        <p><strong>Fix flagged pairs.</strong> Re-run the same builds with your saved judgments: “Too similar” pairs are penalized heavily so solvers keep them apart, and “Fine together” pairs stop counting. Every saved judgment that matches this pool is used, including the committed cache.</p>
-        <label class="inline-check"><input type="checkbox" id="rerun-separate"> Never place flagged pairs in the same packet (CP-SAT enforces this exactly; the baseline solver avoids it strongly)</label>
-        <button type="button" class="button primary" id="rerun-builds">Re-run builds with my judgments</button>
-        <div id="rerun-summary" aria-live="polite"></div>
-      </div>
-    </article>`;
-}
-
 function percent(value) { return `${(Number(value) * 100).toFixed(1)}%`; }
-function signedPercent(value) {
-  const number = Number(value) * 100;
-  return `${number > 0 ? "+" : ""}${number.toFixed(1)} pp`;
-}
 
 function updateDemoGuide() {
   const guide = byId("demo-guide");
@@ -1798,7 +1767,7 @@ function updateDemoGuide() {
   }
   const [view, instruction] = demoStages[state.demoStage];
   guide.hidden = false;
-  guide.innerHTML = `<div><strong>Guided demo · Step ${state.demoStage + 2} of 6 · ${escapeHtml(titles[view])}</strong>${escapeHtml(instruction)}</div>
+  guide.innerHTML = `<div><strong>Guided demo · Step ${state.demoStage + 2} of ${demoStages.length + 1} · ${escapeHtml(titles[view])}</strong>${escapeHtml(instruction)}</div>
     <button id="demo-next">Next step →</button>`;
   byId("demo-next").addEventListener("click", () => {
     state.demoStage = Math.min(state.demoStage + 1, demoStages.length);
@@ -2321,51 +2290,24 @@ byId("apply-review").addEventListener("click", async (event) => {
   finally { state.validatingReview = false; stopProgress(timer); setBusy(button, false); updateChrome(); }
 });
 
-byId("run-audit").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  setBusy(button, true, "Investigating…");
-  const timer = startProgress("Investigating draft", ["Interpreting request and comparing packets"]);
-  try {
-    if (state.dirty) {
-      const payload = await api("/api/review", { packets: state.layouts });
-      updateRunState(payload, true);
-      state.dirty = false;
-    }
-    const result = await api("/api/audit", { request: byId("audit-request").value });
-    renderAudit(result);
-    if (result.needs_clarification) setNotice(result.clarification, "error");
-  } catch (error) { setNotice(error.message, "error"); }
-  finally { stopProgress(timer); setBusy(button, false); updateChrome(); }
-});
-byId("audit-results").addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-label]");
-  if (!button) return;
-  const group = button.closest(".label-actions");
-  const status = group.querySelector(".label-status");
-  try {
-    await api("/api/label", { first_id: group.dataset.first, second_id: group.dataset.second, label: button.dataset.label });
-    group.querySelectorAll("[data-label]").forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
-    status.textContent = "Saved";
-  } catch (error) { setNotice(error.message, "error"); }
-});
 const termNames = { adjacent_category: "Adjacent category", same_packet: "Same packet", nearby: "Nearby" };
 
-function renderSweep(result) {
+function renderSweep(result, mean) {
   const number = (value, digits = 2) => Number(value).toFixed(digits);
-  const scale = result.scale.map((item) => `<tr><td>${termNames[item.term]}</td><td>${number(item.weight)}</td><td>${number(item.raw, 3)}</td><td>${number(item.contribution, 3)}</td><td>${percent(item.share)}</td></tr>`).join("");
+  const scale = result.scale.map((item) => `<tr><td>${termNames[item.term]}</td><td>${number(item.weight)}</td><td>${number(item.raw, 3)}</td><td>${formatScoreIndex(item.contribution, mean)}</td><td>${percent(item.share)}</td></tr>`).join("");
   const rows = result.rows.map((row) => `<tr>
     <td>${termNames[row.term]}</td><td>×${number(row.factor, 1)}</td><td>${number(row.weight)}</td>
     <td>${number(row.raw.adjacent_category, 1)}</td><td>${number(row.raw.same_packet, 3)}</td><td>${number(row.raw.nearby, 3)}</td>
-    <td>${number(row.weighted_total, 3)}</td><td>${percent(row.membership_change)}</td><td>${percent(row.order_change)}</td></tr>`).join("");
+    <td>${formatScoreIndex(row.weighted_total, mean)}</td><td>${percent(row.membership_change)}</td><td>${percent(row.order_change)}</td></tr>`).join("");
   const quiet = result.insensitive.length
     ? `<div class="review-banner good"><strong>No visible effect:</strong> ${result.insensitive.map((term) => termNames[term]).join(", ")} — changing ${result.insensitive.length === 1 ? "this weight" : "these weights"} did not change the packets, so tuning ${result.insensitive.length === 1 ? "it" : "them"} is not worth the effort for this pool.</div>`
     : "";
   byId("sweep-results").innerHTML = `${quiet}
-    <h4>Size of each term at your current weights (${escapeHtml(result.similarity)}) ${helpTip("The value at weight 1 is the raw term divided by its random-layout mean. The weighted contribution is that normalized value multiplied by your coefficient. Share is that contribution's portion of the total penalty.")}</h4>
-    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Term</th><th>Weight</th><th>Value at weight 1</th><th>Weighted contribution</th><th>Share of penalty</th></tr></thead><tbody>${scale}</tbody></table></div>
-    <h4>Each weight varied alone ${helpTip("The solver changes one coefficient by the listed multiplier while keeping the other settings and seed fixed. The penalty column re-scores the alternative layout using your actual weights.")}</h4>
-    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Weight varied</th><th>Multiplier</th><th>New value</th><th>Adjacent at 1</th><th>Same packet at 1</th><th>Nearby at 1</th><th>Penalty at your weights</th><th>Pairings changed</th><th>Slots changed</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="small muted-text">Term values at weight 1 are normalized by their random-layout means. “Pairings changed” is the share of same-packet pairs from your current build that are no longer together; “Slots changed” is the share of positions holding a different question. Penalty at your weights shows what each alternative costs under your actual preferences.</p>`;
+    <h4>Size of each term at your current weights (${escapeHtml(result.similarity)}) ${helpTip("The value at weight 1 is the raw term divided by its random-layout mean. Index contribution uses the current weighted random baseline. Share is that contribution's portion of the total penalty.")}</h4>
+    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Term</th><th>Weight</th><th>Value at weight 1</th><th>Index contribution</th><th>Share of penalty</th></tr></thead><tbody>${scale}</tbody></table></div>
+    <h4>Each weight varied alone ${helpTip("The solver changes one coefficient by the listed multiplier while keeping the other settings and seed fixed. The index column re-scores the alternative layout using your actual weights.")}</h4>
+    <div class="audit-table-wrap"><table class="audit-table"><thead><tr><th>Weight varied</th><th>Multiplier</th><th>New value</th><th>Adjacent at 1</th><th>Same packet at 1</th><th>Nearby at 1</th><th>Penalty index at your weights</th><th>Pairings changed</th><th>Slots changed</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="small muted-text">Term values at weight 1 are normalized by their random-layout means. The penalty index uses the current weights and random baseline (100 = random); it is unavailable when that baseline is zero or missing. “Pairings changed” is the share of same-packet pairs from your current build that are no longer together; “Slots changed” is the share of positions holding a different question.</p>`;
 }
 
 byId("run-sweep").addEventListener("click", async (event) => {
@@ -2374,7 +2316,8 @@ byId("run-sweep").addEventListener("click", async (event) => {
   setBusy(button, true, "Analyzing…");
   const timer = startProgress("Analyzing weight sensitivity", ["Re-running the baseline solver with varied weights"]);
   try {
-    renderSweep(await api("/api/weight-sweep", {}));
+    const mean = selectedScoreBaseline();
+    renderSweep(await api("/api/weight-sweep", {}), mean);
   } catch (error) { setNotice(error.message, "error"); }
   finally { state.sweeping = false; stopProgress(timer); setBusy(button, false); updateChrome(); }
 });
@@ -2423,33 +2366,6 @@ byId("tune-results").addEventListener("click", (event) => {
   byId("run-build").click();
 });
 
-byId("audit-results").addEventListener("click", async (event) => {
-  const button = event.target.closest("#rerun-builds");
-  if (!button) return;
-  if (!window.confirm("Re-running replaces the current draft. Download the project first if you need to keep it. Continue?")) return;
-  const separate = byId("rerun-separate").checked;
-  setBusy(button, true, "Re-running…");
-  const timer = startProgress("Re-running builds with your judgments", ["Rebuilding and re-scoring all selected solvers"]);
-  try {
-    const payload = await api("/api/rerun", {
-      separate_flagged: separate,
-      preferred_pairs: Object.values(state.concerns).filter((item) => concernSeverity(item) === "soft" && item.question_ids?.length === 2).map((item) => item.question_ids),
-      hard_pairs: Object.values(state.concerns).filter((item) => concernSeverity(item) === "hard" && item.question_ids?.length === 2).map((item) => item.question_ids),
-    });
-    updateRunState(payload);
-    const result = await api("/api/audit", { request: byId("audit-request").value });
-    renderAudit(result);
-    const info = payload.rerun;
-    const tone = info.flagged_after === 0 ? "good" : "warn";
-    byId("rerun-summary").innerHTML = `<div class="review-banner ${tone}"><strong>Re-run complete.</strong>
-      Applied ${plural(info.similar_labels, "“too similar” judgment")} and ${plural(info.different_labels, "“fine together” judgment")}.
-      Flagged pairs sharing a packet: ${info.flagged_before} before → ${info.flagged_after} after.
-      ${info.flagged_after ? "Some remain; try the hard-separation option or add more judgments." : ""}
-      Review the new placements on the Review page.</div>`;
-    setNotice("Builds re-run with your judgments.", "success");
-  } catch (error) { setNotice(error.message, "error"); }
-  finally { stopProgress(timer); setBusy(button, false); updateChrome(); }
-});
 byId("export-packets").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   setBusy(button, true, "Preparing files…");
@@ -2724,17 +2640,15 @@ function updateChrome() {
   setNavState("compare", !hasPool ? "locked" : hasBuild ? "done" : "ready", !hasPool ? "Needs a pool" : hasBuild ? plural(state.payload.runs.length, "result") : "Ready to run");
   setNavState("review", !hasBuild ? "locked" : state.dirty || hardErrors ? "attention" : "done",
     !hasBuild ? "Run a build first" : state.dirty ? "Unsaved edits" : hardErrors ? `${plural(hardErrors, "violation")}` : "Rules pass");
-  setNavState("audit", hasBuild ? "ready" : "locked", hasBuild ? "Ready" : "Run a build first");
   setNavState("export", !hasBuild ? "locked" : hardErrors ? "attention" : "ready", !hasBuild ? "Run a build first" : hardErrors ? "Fix violations" : "Ready");
 
   const messages = {
     configure: ["No pool loaded yet.", "You can edit rules now, but suggestions and the feasibility check need a pool.", "Import a pool", "import"],
     compare: ["Import a question pool to build packets.", "Builds draw questions from the imported pool.", "Import a pool", "import"],
     review: ["No draft to review yet.", hasPool ? "Run a build in Compare to create packet drafts." : "Import a pool, then run a build.", hasPool ? "Go to Compare" : "Import a pool", hasPool ? "compare" : "import"],
-    audit: ["No draft to audit yet.", hasPool ? "Run a build in Compare first." : "Import a pool, then run a build.", hasPool ? "Go to Compare" : "Import a pool", hasPool ? "compare" : "import"],
     export: ["Nothing to export yet.", hasPool ? "Run a build in Compare first." : "Import a pool, then run a build.", hasPool ? "Go to Compare" : "Import a pool", hasPool ? "compare" : "import"],
   };
-  const needs = { configure: hasPool, compare: hasPool, review: hasBuild, audit: hasBuild, export: hasBuild };
+  const needs = { configure: hasPool, compare: hasPool, review: hasBuild, export: hasBuild };
   for (const [view, [title, text, cta, target]] of Object.entries(messages)) {
     const box = byId(`empty-${view}`);
     box.hidden = needs[view];
@@ -2744,7 +2658,6 @@ function updateChrome() {
     }
   }
   byId("apply-review").disabled = !hasBuild;
-  byId("run-audit").disabled = !hasBuild;
   byId("sweep-card").hidden = !hasBuild;
   if (!state.sweeping) byId("run-sweep").disabled = !hasBuild;
   if (!state.tuning) byId("run-tune").disabled = !hasBuild;

@@ -100,10 +100,15 @@ about what each value counts and how it affects the score.
 
 Each soft-score term is normalized by its scorer's mean on random layouts
 generated under the same hard rules, so the weights express relative
-importance and the penalties share a common random baseline. The percentage
-improvement over random remains useful for judging a build against its scorer's
-own baseline. The workspace can also show a referee average across selected
-scorers; no solver directly optimizes that average. See the
+importance. The browser displays a **penalty index** with the sampled random
+average set to 100: lower is better, and 30 means a 70% lower penalty than
+random. The percentage improvement is shown too; a negative percentage means
+worse than random. Neither value is an editorial quality grade. The index and
+percentage are unavailable if the random baseline is zero or missing.
+The workspace can also show a referee average across selected scorers; its
+percentage may differ from the index's individual scorer. No solver directly
+optimizes the referee average. **Each build's penalty index** ranks builds
+against their own scorer's random baseline. See the
 [scoring guide](./scoring.md) for what the measures mean.
 
 Weight sensitivity and weight tuning are exploratory tools. Their yardstick
@@ -111,7 +116,7 @@ measures repetition and adjacency rather than editorial preference, and small
 differences can be stochastic noise. Treat recommendations as starting
 points, not as objective quality judgments.
 
-## Review and audit
+## Review
 
 In **Review**, inspect each packet's questions and answers, move questions
 between packets, and reorder them. Recalculation updates numbering, hard-rule
@@ -159,7 +164,7 @@ For a pair, choose **Not a conflict**, **Soft conflict**, or **Hard conflict**.
 Not a conflict removes the constraint. A soft conflict asks later drafts and
 suggested fixes to keep the pair apart but allows both questions to share a
 packet. A hard conflict prevents the pair from sharing a packet in future
-reruns and reports infeasibility if the remaining pool cannot satisfy it.
+drafts and reports infeasibility if the remaining pool cannot satisfy it.
 
 Use **Manual packet ordering and review** to inspect and move questions.
 Use the **Cards/Table** selector to switch packet presentation. The table
@@ -173,7 +178,7 @@ separate editor mark for a question, optionally linked to another question and
 with a short note (up to 500 characters). Marked questions show a badge, the
 packet picker shows mark counts, and the Review overview links to each mark.
 Marks can be edited, resolved, reopened or removed. They follow questions
-when moved or reordered, appear in Audit, and do not change scores or hard-rule
+when moved or reordered, and do not change scores or hard-rule
 validation. When linking another question, the picker shows its packet, TU
 (tossup) or B (bonus) number, category and answer preview. For a linked mark, use the same pair-choice control to choose Not a conflict,
 Soft conflict or Hard conflict. Mark choice and editor-mark status are separate:
@@ -182,14 +187,15 @@ until it is changed or dismissed.
 
 Review one or more packets before attempting fixes. For a linked pair,
 **Suggest swaps** previews up to three valid swaps or rearrangements,
-shown directly under that pair, best soft score first. Each shows the soft
-score change it would cause (lower is better) and whether it stays within the
+shown directly under that pair, best penalty first. Each shows the estimated
+penalty index change (lower is better) and whether it stays within the
 packet. **Show more** lists up to 20. For category clustering, rearrangements
 within the same packet are listed before swaps across packets. The draft
 changes only after you approve a swap; the app then revalidates it, shows the
-soft score before and after, and offers **Undo swap** while the placements are
+penalty index before and after, and offers **Undo swap** while the placements are
 unchanged. Check the affected packets for new concerns and resolve the original
-concern yourself. For an alternate-subcategory concern, suggested swaps avoid
+concern yourself. Preview estimates include current soft pair preferences and
+may differ from the recalculated index. For an alternate-subcategory concern, suggested swaps avoid
 replacing or relocating that same overlap. When no valid swap exists, the
 preview lists other questions in the same or alternate subcategory (unassigned
 ones first) as candidates for a manual move; these are not checked against the
@@ -214,19 +220,9 @@ statuses, pool/reviewer metadata and timestamps, but no question text. The file
 is append-only and tracked in the repository, so review its changes before
 sharing or committing them.
 
-In **Audit**, check the build summary, remaining questions, adjacent tossups and bonuses,
-and likely-similar within-packet pairs. Free-form audit requests currently
-recognize pool categories and some century references. Audit is under
-development and currently of very limited use; treat its findings as
-preliminary and review packet contents directly. Similarity is only a ranking
-signal: it does not prove two questions are duplicates or that players will
-find them confusing.
-
-Pair labels are saved in `calibration/labels.jsonl`; only question IDs and
-normalized-text hashes are stored, not question wording. This file is
-append-only and tracked in the repository. Builds can be rerun using matching
-judgments from the current pool. The audit and labels are optional; inspect
-the actual questions and decide how to handle uncertain pairs yourself.
+Similarity suggestions are review signals, not proof that questions are
+duplicates or that players will find them confusing. Inspect the questions
+and decide how to handle uncertain pairs yourself.
 
 ## Save and reopen a project
 
@@ -251,9 +247,9 @@ answers, metadata, and front matter as needed. An author-map JSON can populate
 author fields.
 
 Hard-rule violations and empty packets block export. Export only after
-reviewing the final packet contents and any remaining audit flags. The
-Export view also summarizes open marks, open concerns, flagged packets and
+reviewing the final packet contents and any remaining concerns. The Export
+view also summarizes open marks, open concerns, flagged packets and
 hard conflict pairs. Enable **Block export when a hard conflict pair shares a packet**
-for strict export gating.
+for strict export gating. The
 [technical reference](./reference.md#generating-and-exporting-packets)
 describes the Python export functions and output details.

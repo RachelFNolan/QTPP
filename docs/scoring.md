@@ -52,6 +52,22 @@ pair similarity within each ordered tossup or bonus sequence. **Nearby window**
 sets the maximum distance used for that last term. These preferences do not
 change hard-rule validation.
 
+### Browser penalty index
+
+The browser displays the weighted score on an index where the sampled random
+mean for that scorer is 100: `index = 100 * score / random mean`. For example,
+an index of 30 is a 70% lower penalty than random; an index of 120 is 20%
+higher. The percentage comparison remains visible. Index component values add
+up to the total index, and swap changes are expressed in index points. The
+index and percentage are unavailable when the random mean is zero or missing.
+
+The index is a comparison of model penalties, not a grade or count of editorial
+problems. Baselines depend on the pool, hard rules, scorer, weights, seed and
+random samples. The browser's index changes presentation, not solver behavior
+or the scores returned by the Python and HTTP APIs. Swap previews may also
+include current soft pair preferences, so their estimated index changes can
+differ from the recalculated index after applying a swap.
+
 ## Pairwise similarity
 
 The default pair score is a weighted blend:
@@ -105,7 +121,7 @@ An editor may choose Soft conflict or Hard conflict for a pair. Soft conflicts
 add a separate cost of 1 for each pair that remains together, including
 tossup–bonus pairs; they allow the pair to share a packet and do not change
 hard-rule validation. Hard conflicts are passed to the solver as separation
-constraints and prevent the pair from sharing a packet in future reruns. If
+constraints and prevent the pair from sharing a packet in future drafts. If
 the remaining constraints make a hard pair infeasible, the solver reports the
 infeasibility rather than silently ignoring it.
 

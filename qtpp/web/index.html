@@ -20,8 +20,7 @@
         <button class="nav-item" data-view="configure"><span class="nav-num">02</span><span class="nav-text"><b>Configure</b><small class="nav-hint" id="hint-configure"></small></span><i class="nav-state" aria-hidden="true"></i></button>
         <button class="nav-item" data-view="compare"><span class="nav-num">03</span><span class="nav-text"><b>Compare</b><small class="nav-hint" id="hint-compare"></small></span><i class="nav-state" aria-hidden="true"></i></button>
         <button class="nav-item" data-view="review"><span class="nav-num">04</span><span class="nav-text"><b>Review</b><small class="nav-hint" id="hint-review"></small></span><i class="nav-state" aria-hidden="true"></i></button>
-        <button class="nav-item" data-view="audit"><span class="nav-num">05</span><span class="nav-text"><b>Audit</b><small class="nav-hint" id="hint-audit"></small></span><i class="nav-state" aria-hidden="true"></i></button>
-        <button class="nav-item" data-view="export"><span class="nav-num">06</span><span class="nav-text"><b>Export</b><small class="nav-hint" id="hint-export"></small></span><i class="nav-state" aria-hidden="true"></i></button>
+        <button class="nav-item" data-view="export"><span class="nav-num">05</span><span class="nav-text"><b>Export</b><small class="nav-hint" id="hint-export"></small></span><i class="nav-state" aria-hidden="true"></i></button>
       </nav>
       <details class="summary-pane" open>
         <summary>Workspace summary</summary>
@@ -238,7 +237,7 @@
             <div class="field-row"><label><input id="classify-missing" type="checkbox" checked> Guess missing alternate subcategories <span class="tip" tabindex="0" role="note" aria-label="When a question has no alternate subcategory, allow curated classifier guesses in the shared-family penalty. Guessed tags count at half the configured family penalty.">i<span class="tip-text">When a question has no alternate subcategory, allow curated classifier guesses in the shared-family penalty. Guessed tags count at half the configured family penalty.</span></span></label><small class="small muted-text">Unreviewed guesses count at half the penalty.</small></div>
           </div>
           <div class="field-grid four baseline-field">
-            <div class="field-row"><label for="baseline-samples">Random baseline samples <span class="tip" tabindex="0" role="note" aria-label="Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.">i<span class="tip-text">Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.</span></span></label><input id="baseline-samples" type="number" min="1" max="500" step="1" value="30" aria-describedby="baseline-help"><small id="baseline-help" class="small muted-text">Random valid layouts used to compute “% better than random”. More samples are steadier but slower.</small></div>
+            <div class="field-row"><label for="baseline-samples">Random baseline samples <span class="tip" tabindex="0" role="note" aria-label="Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.">i<span class="tip-text">Number of random layouts obeying the same hard rules used as a comparison baseline. More samples make the estimate steadier but take longer.</span></span></label><input id="baseline-samples" type="number" min="1" max="500" step="1" value="30" aria-describedby="baseline-help"><small id="baseline-help" class="small muted-text">Random valid layouts set the penalty index and percentage comparison. More samples are steadier but slower.</small></div>
           </div>
         </article>
         </details>
@@ -272,25 +271,7 @@
         </div>
         <div id="review-summary"></div>
         <div id="packet-list" class="packet-list"></div>
-        <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="compare">← Back: Compare</button><span class="page-nav-hint"></span><button type="button" class="button primary" data-go="audit" data-requires="build">Next: Audit →</button></nav>
-      </section>
-
-      <section class="view" id="view-audit">
-        <div class="empty-state" id="empty-audit" data-view-name="audit" hidden></div>
-        <div class="section-heading">
-          <div><p class="eyebrow">EVIDENCE BEFORE EXPORT</p><h2>Audit this draft</h2></div>
-        </div>
-        <div class="review-banner warn" role="note"><strong>Under development:</strong> Audit is currently of very limited use. Its findings are preliminary, so review packet contents directly.</div>
-        <article class="card audit-prompt-card">
-          <label for="audit-request">Ask a question about packet composition</label>
-          <div class="audit-input-row">
-            <input id="audit-request" type="text" value="This proposed packet contains too much 20th century material. Investigate that">
-            <button id="run-audit" class="button primary">Investigate</button>
-          </div>
-          <p class="small muted-text">Requests are interpreted locally from available categories and text-derived dates. Findings are comparative, not automatic hard rules.</p>
-        </article>
-        <div id="audit-results"></div>
-        <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="review">← Back: Review</button><span class="page-nav-hint"></span><button type="button" class="button primary" data-go="export" data-requires="build">Next: Export →</button></nav>
+        <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="compare">← Back: Compare</button><span class="page-nav-hint"></span><button type="button" class="button primary" data-go="export" data-requires="build">Next: Export →</button></nav>
       </section>
 
       <section class="view" id="view-export">
@@ -351,7 +332,7 @@
           <p>Hard-rule violations and empty packets block every format. DOCX and PDF preserve source emphasis and the selected fields above. Your browser may ask permission for multiple downloads.</p>
           <p class="small muted-text">User-created templates are portable JSON files. Drafts remain in this browser session and can be exported again while the workspace is open.</p>
         </div>
-        <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="audit">← Back: Audit</button><span class="page-nav-hint"></span></nav>
+        <nav class="page-nav" aria-label="Step navigation"><button type="button" class="button secondary" data-go="review">← Back: Review</button><span class="page-nav-hint"></span></nav>
       </section>
 
       <footer class="app-footer"><span>QTPP local packet workspace</span><span>CSV in · reviewed packet files out</span></footer>

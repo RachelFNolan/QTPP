@@ -36,8 +36,8 @@ Working notes on what to build next and what might be worth cutting. Items are j
   conflicts, drag-and-drop and keyboard placement controls, Undo/Redo,
   Cards/Table presentation, detected era and region tags, replacement review
   tracking, hard-rule remediation suggestions, and pre-export safeguards.
-- **Formatted question text in Audit.** The pair view renders supported
-  bold, italic and underline markup instead of showing plain question text.
+- **Remove the Audit page.** The browser workflow goes from Review to Export;
+  the underlying programmatic audit API remains available.
 
 ## Features to add
 
@@ -48,7 +48,7 @@ Working notes on what to build next and what might be worth cutting. Items are j
 - **Solver parity for the soft terms.** CP-SAT only optimizes the same-packet term, and it only weighs same-type pairs unless hard separation is on. Either model the nearby and cross-type terms or label clearly in the UI which terms each solver optimizes.
 - **Long-running jobs with progress and cancel.** Tuning, re-runs and large builds currently run inside one request. A background job with a real progress count and a cancel button would make them safe to run on large pools.
 
-### Review and audit
+### Review
 
 - **Add a "label next unlabeled pair" flow** to build the cache faster after
   conflict filtering.
@@ -61,11 +61,10 @@ Working notes on what to build next and what might be worth cutting. Items are j
 - **Learn a scorer from the label cache.** Once there are a few hundred labels, fit a small model (for example, logistic regression over the existing text and topic features) and evaluate it with `calibration/evaluate_similarity.py --labels`.
 - **Label hygiene tools:** detect conflicting labels for one pair, show label history, support more than one reviewer, and merge or dedupe caches from several people.
 - **Mark which labels have never been checked against the current pool**, so reviewers know which ones affect a re-run.
-- **An optional AI-backed audit investigator** behind the existing audit boundary. Keep it opt-in, since v1 sends no question data off the machine.
 
 ### Quality and operations
 
-- **Browser tests in the repo.** UI checks so far were ad hoc headless runs. A small Playwright suite for Compare, Review, Audit and tuning would catch layout and JavaScript regressions.
+- **Browser tests in the repo.** UI checks so far were ad hoc headless runs. A small Playwright suite for Compare, Review, Export and tuning would catch layout and JavaScript regressions.
 - **Export checks:** a pre-export summary (packet sizes, category counts, unresolved flags) and an optional filename prefix.
 - **Accessibility pass** for the new tables and the stacked cards: table headers and scope, color-independent best-score marker, and keyboard access for the label buttons.
 

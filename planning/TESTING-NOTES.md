@@ -29,14 +29,10 @@ These address fundamental usability issues or significant missing features.
   - Add "Determine Best Weights" suggestion button
 - **Impact:** High — complex feature needs clearer presentation
 
-### 3. Audit page is confusing and needs redesign
-- **Status:** New
+### 3. Remove the confusing Audit page
+- **Status:** Done: the Audit page and browser navigation were removed.
 - **Page:** Audit page
-- **Issue:** Currently shows lexically-similar questions but doesn't actually investigate the proposed query. Unclear purpose.
-- **Solution:**
-  - Replace with manipulable packet table showing: packet, position, category, subcategory, alternate category
-  - Remove query-based search (keep similarity review)
-- **Impact:** High — page fundamentally unclear
+- **Resolution:** Review potential conflicts on the Review page instead.
 
 ---
 
@@ -228,7 +224,7 @@ These items work together to improve the conflict-resolution workflow:
 ## Notes for Implementation
 
 - **Quick wins:** Items 6, 14, 15, 16, 17 (mostly low-effort fixes)
-- **Major refactors:** Items 1, 2, 3 (review page, compare page, audit page redesigns)
+- **Major refactors:** Items 1 and 2 (review page and compare page redesigns)
 - **Feature clusters:** Item 7 (review workflow improvements; can be tackled incrementally)
 - **Medium effort, good impact:** Items 4, 5, 10
 

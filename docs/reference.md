@@ -176,7 +176,9 @@ ordered tossup or bonus sequence. In the browser workspace, each term is
 divided by its random-layout mean before the weight is applied. Direct Python
 scoring and solver calls use unit divisors unless explicit `ScoreScales` are
 provided; `generate_packets(..., scales=ScoreScales(...))` applies chosen
-divisors consistently to optimization and reported scores. Read
+divisors consistently to optimization and reported scores. The browser displays
+an additional penalty index relative to the scorer's random mean (100 = random);
+this presentation does not alter Python or HTTP API score values. Read
 [the scoring guide](./scoring.md) for the formula and interpretation.
 
 The `solve_baseline` solver uses a random hard-rule-valid construction
@@ -249,8 +251,8 @@ python3 -m calibration.evaluate_similarity \
 ```
 
 `calibration.sample_similarity_pairs` selects pairs for review, and
-`calibration.review_pairs` exports/imports a Markdown review sheet. The web
-app's Audit view can also append judgments to `calibration/labels.jsonl`;
+`calibration.review_pairs` exports/imports a Markdown review sheet. The server
+API can append judgments to `calibration/labels.jsonl`;
 `python3 -m calibration.label_cache summary` reports its counts, while
 `python3 -m calibration.evaluate_similarity --labels` evaluates a scorer
 against those labels. The label cache contains IDs and normalized-text hashes,
@@ -263,8 +265,7 @@ characters), `status` (`open`, `resolved`, or `removed`), `reviewer`, `pool`,
 `created_at`, `updated_at`. The latest line per `mark_id` wins. The local server
 exposes `POST /api/marks` (list marks for the current pool) and
 `POST /api/mark` (create, or update with `mark_id`; optional `also_label` writes
-a pair label with `source` `review-mark`). Audit results include the pool's
-marks.
+a pair label with `source` `review-mark`).
 
 Check the
 [benchmark report](../STEP-2-BENCHMARK.md) for fixture sizes and the limits of

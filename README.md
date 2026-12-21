@@ -2,7 +2,7 @@
 
 QTPP is a local application for organizing quiz-bowl question pools into
 tournament packets. It helps build and compare layouts against hard
-distribution rules, review and edit the results, audit potential issues, and
+distribution rules, review and edit the results, and
 export packets.
 
 The project is evolving; features and workflows may change. Start with the
@@ -37,7 +37,7 @@ python3 -m pip install -r requirements-export.txt
 ## Documentation
 
 - [User guide](./docs/user-guide.md) — the complete
-  Import → Configure → Compare → Review → Audit → Export workflow.
+  Import → Configure → Compare → Review → Export workflow.
 - [Guided walkthrough](./docs/guided-walkthrough.md) — a page-by-page
   explanation of the sample tour and its in-app **Next step** control.
 - [FAQ](./docs/FAQ.md) — common setup, data, rules, scoring, and export

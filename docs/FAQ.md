@@ -34,6 +34,13 @@ such as avoiding adjacent same-category tossups or similar questions in the
 same packet. A low score does not excuse a hard-rule violation. See the
 [scoring guide](./scoring.md).
 
+## What does the penalty index mean?
+
+The sampled random-layout average is 100. Lower is better: an index of 30
+means a 70% lower measured penalty than random, while 120 means 20% higher.
+The percentage comparison is also shown. Neither is a grade or a count of
+editorial problems; the index is unavailable if the random baseline is zero.
+
 ## Does the score tell me that questions are duplicates?
 
 No. Similarity is a ranking signal based on text and topic features, not a
@@ -64,7 +71,7 @@ in the shared notes area or a question's ⚑ button in the manual tab to create
 a separate question mark for your own follow-up; marks do not affect scores or
 hard-rule validation. A linked mark can choose Not a conflict, Soft conflict,
 or Hard conflict for the pair. Soft conflicts prefer separation; hard conflicts
-prevent the pair from sharing a packet in future reruns and drafts.
+prevent the pair from sharing a packet in future drafts.
 
 ## Which solver should I use?
 
@@ -90,7 +97,8 @@ selected output formats into one ZIP. See the [export guide](./user-guide.md#exp
 
 ## Where are pair-label judgments saved?
 
-Audit labels are appended to `calibration/labels.jsonl`. The file stores
+Pair labels are appended to `calibration/labels.jsonl` by calibration tools
+and the server API. The file stores
 question IDs and hashes of normalized text, not question text, and is tracked
 in the repository. The latest label for a pair takes precedence. Review the
 file's changes before sharing or committing them.

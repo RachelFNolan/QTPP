@@ -40,6 +40,9 @@ function reviewHarness() {
     locations: {},
     dirty: false,
     payload: {
+      selected_run: 0,
+      runs: [{ index: 0, similarity_id: "balanced" }],
+      baseline: { balanced: { mean: 5 } },
       draft: {
         packets: [{ name: "Packet 1" }],
         questions,
@@ -57,7 +60,7 @@ function reviewHarness() {
   })[char]);
   const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
   const start = source.indexOf("function renderReview() {");
-  const end = source.indexOf("function renderConflictSide(", start);
+  const end = source.indexOf("function percent(", start);
   assert.ok(start >= 0 && end > start);
   const context = vm.createContext({
     state, byId, escapeHtml,
@@ -66,7 +69,8 @@ function reviewHarness() {
     reviewMessage() { return ""; },
     window: { confirm() { throw new Error("Unexpected confirmation"); } },
   });
-  vm.runInContext(source.slice(start, end), context);
+  const scoreHelpers = source.slice(source.indexOf("function scoreIndex("), source.indexOf("function comparisonScore("));
+  vm.runInContext(scoreHelpers + source.slice(start, end), context);
   context.api = async () => { throw new Error("Unexpected API call"); };
   context.setBusy = () => {};
   context.setNotice = (message, kind) => { context.lastNotice = { message, kind }; };
@@ -78,6 +82,128 @@ function reviewHarness() {
   };
   return { state, suggestion, elements, context, click, byId };
 }
+
+test("comparison displays index and percentage for the appropriate scorer", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
+  const elements = {};
+  const ownScore = { total: 1.5, adjacent_category: 0.5, same_packet: 0.5, nearby: 0.5 };
+  const crossScore = { total: 3, adjacent_category: 1, same_packet: 1, nearby: 1 };
+  const state = {
+    yardstick: "referee",
+    payload: {
+      selected_run: 0,
+      baseline: { balanced: { mean: 5, samples: 30 }, other: { mean: 2, samples: 30 } },
+      yardsticks: [{ id: "balanced", name: "Balanced" }, { id: "other", name: "Other" }],
+      draft: { report: { score: ownScore } },
+      runs: [{
+        index: 0, similarity_id: "balanced", similarity: "Balanced", solver: "baseline",
+        score: ownScore, cross_scores: { balanced: ownScore, other: crossScore },
+        normalized: { referee: 0.1, improvement: { balanced: 0.7, other: -0.5 } },
+        seconds: 1, seed: 0, leftover_count: 0,
+      }],
+    },
+  };
+  const context = vm.createContext({
+    state, byId(id) { return elements[id] ||= {}; },
+    escapeHtml(value) { return String(value); }, helpTip() { return ""; },
+    optionLabel(_kind, id) { return id; },
+  });
+  vm.runInContext(source.slice(source.indexOf("function scoreIndex("), source.indexOf("function reviewMessage()")), context);
+
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /10\.0%/);
+  assert.match(elements["comparison-results"].innerHTML, /30\.00/);
+  assert.match(elements["comparison-results"].innerHTML, /70\.0% improvement on this scorer/);
+  state.yardstick = "other";
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /−50\.0%/);
+  assert.match(elements["comparison-results"].innerHTML, /150\.00/);
+  state.yardstick = "own";
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /70\.0%/);
+  assert.match(elements["comparison-results"].innerHTML, /30\.00/);
+
+  state.payload.runs.push({
+    index: 1, similarity_id: "other", similarity: "Other", solver: "baseline",
+    score: { total: 1.4, adjacent_category: 0.4, same_packet: 0.5, nearby: 0.5 },
+    normalized: { referee: 0, improvement: { balanced: 0, other: 0.3 } },
+    seconds: 1, seed: 0, leftover_count: 0,
+  });
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /Best: baseline · Balanced<\/strong> with penalty index 30\.00/);
+  assert.match(elements["comparison-results"].innerHTML, /70\.00/);
+
+  state.payload.baseline.balanced.mean = 0;
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /Ranking unavailable/);
+  assert.match(elements["comparison-results"].innerHTML, /Random baseline is zero or missing/);
+  assert.doesNotMatch(elements["comparison-results"].innerHTML, /NaN|Infinity|70\.0%/);
+  state.yardstick = "referee";
+  context.renderComparison();
+  assert.match(elements["comparison-results"].innerHTML, /Ranking unavailable/);
+});
+
+test("weight sensitivity displays index values using the selected scorer baseline", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
+  const host = {};
+  const context = vm.createContext({
+    byId() { return host; }, escapeHtml(value) { return value; }, helpTip() { return ""; },
+    percent(value) { return `${(value * 100).toFixed(1)}%`; },
+  });
+  const helpers = source.slice(source.indexOf("function scoreIndex("), source.indexOf("function selectedScoreBaseline("));
+  const sweep = source.slice(source.indexOf("const termNames ="), source.indexOf('byId("run-sweep").addEventListener'));
+  vm.runInContext(helpers + sweep, context);
+  const data = {
+    similarity: "Balanced", insensitive: [],
+    scale: [{ term: "adjacent_category", weight: 1, raw: 0.5, contribution: 0.5, share: 1 }],
+    rows: [{ term: "adjacent_category", factor: 1, weight: 1,
+      raw: { adjacent_category: 0.5, same_packet: 0, nearby: 0 },
+      weighted_total: 1.5, membership_change: 0, order_change: 0 }],
+  };
+  context.renderSweep(data, 5);
+  assert.match(host.innerHTML, /Index contribution/);
+  assert.match(host.innerHTML, /<td>10\.00<\/td>/);
+  assert.match(host.innerHTML, /<td>30\.00<\/td>/);
+  context.renderSweep(data, 0);
+  assert.match(host.innerHTML, /<td>Unavailable<\/td>/);
+});
+
+test("review and export navigation skips the removed audit page", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../qtpp/web/index.html"), "utf8");
+  assert.doesNotMatch(html, /(?:id="view-audit"|data-(?:view|go)="audit")/);
+  const review = html.slice(html.indexOf('id="view-review"'), html.indexOf('id="view-export"'));
+  const exportPage = html.slice(html.indexOf('id="view-export"'));
+  assert.match(review, /data-go="export"[^>]*>Next: Export/);
+  assert.match(exportPage, /data-go="review"[^>]*>← Back: Review/);
+  assert.match(html, /nav-num">05<\/span><span class="nav-text"><b>Export/);
+});
+
+test("guided sample moves directly from review to export with five steps", () => {
+  const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
+  const constants = source.slice(source.indexOf("const titles ="), source.indexOf("const byId ="));
+  const guide = source.slice(source.indexOf("function updateDemoGuide()"), source.indexOf("async function initialize()"));
+  const state = { demo: true, demoStage: 0 };
+  const card = { hidden: false, innerHTML: "" };
+  const next = { addEventListener(_type, handler) { this.click = handler; } };
+  const visited = [];
+  const context = vm.createContext({
+    state, byId(id) { return id === "demo-guide" ? card : next; },
+    escapeHtml(value) { return value; },
+    showView(view) { visited.push(view); },
+  });
+  vm.runInContext(constants + guide, context);
+  context.updateDemoGuide();
+  assert.match(card.innerHTML, /Step 2 of 5/);
+  next.click();
+  next.click();
+  assert.match(card.innerHTML, /Step 4 of 5/);
+  next.click();
+  assert.equal(visited.at(-1), "export");
+  assert.match(card.innerHTML, /Step 5 of 5/);
+  next.click();
+  assert.equal(card.hidden, true);
+  assert.deepEqual(visited, ["compare", "review", "export"]);
+});
 
 test("a successful new draft starts on Distribution Check without resetting on failure", async () => {
   const source = fs.readFileSync(path.join(__dirname, "../qtpp/web/app.js"), "utf8");
@@ -454,10 +580,8 @@ test("swap previews show score change, more results, and manual candidates when 
   };
   h.context.renderReview();
   let html = h.byId("packet-list").innerHTML;
-  assert.match(html, /Soft score change -0\.50/);
-  assert.match(html, /improves the soft score by 0\.50/);
-  assert.match(html, /Soft score change \+0\.25/);
-  assert.match(html, /worsens the soft score by 0\.25/);
+  assert.match(html, /Penalty index change -10\.00 \(lower is better\)/);
+  assert.match(html, /Penalty index change \+5\.00 \(higher is worse\)/);
   assert.match(html, /Within Packet 1/);
   assert.match(html, /data-swap-more>Show more \(3 more\)/);
 
@@ -477,11 +601,28 @@ test("a swap that was just applied shows before and after scores and can be undo
   h.state.payload.draft.report = { score: { total: 3.5 } };
   h.state.lastSwap = { beforeLayouts: [{ tossups: ["tu-1"], bonuses: ["b-1"] }], beforeScore: 4, after: JSON.stringify(h.state.layouts) };
   h.context.renderReview();
-  assert.match(h.byId("packet-list").innerHTML, /4\.00 → 3\.50 \(-0\.50; lower is better\)/);
+  assert.match(h.byId("packet-list").innerHTML, /80\.00 → 70\.00 \(-10\.00; lower is better\)/);
   assert.match(h.byId("packet-list").innerHTML, /data-undo-swap/);
   h.state.layouts[0].tossups = [];
   h.context.renderReview();
   assert.doesNotMatch(h.byId("packet-list").innerHTML, /data-undo-swap/);
+});
+
+test("swap index is explicitly unavailable when the random baseline is zero", () => {
+  const h = reviewHarness();
+  h.state.payload.baseline.balanced.mean = 0;
+  h.state.payload.draft.report = { score: { total: 0 } };
+  h.state.lastSwap = { beforeScore: 0, after: JSON.stringify(h.state.layouts) };
+  h.state.swapPreview = {
+    pair: "b-1|tu-1", suggestions: [{
+      impact: [], moving: "tu-1", replacement: "b-1", from_packet: 1, to_packet: 1, score_change: 0,
+    }],
+  };
+  h.context.renderReview();
+  const html = h.byId("packet-list").innerHTML;
+  assert.match(html, /Penalty index unavailable: random baseline is zero or missing/);
+  assert.match(html, /Penalty index change unavailable: random baseline is zero or missing/);
+  assert.doesNotMatch(html, /NaN|Infinity/);
 });
 
 test("reset removes every concern, note and mark and saves immediately", async () => {
