@@ -23,6 +23,14 @@ const state = {
   locations: {},
   concerns: {},
   swapPreview: null,
+  reviewNeeds: [],
+  conflictLimit: 20,
+  conflictStatusFilter: "all",
+  conflictPairFilter: "all",
+  conflictCategoryFilter: "all",
+  reviewHistory: [],
+  reviewFuture: [],
+  reviewViewMode: "cards",
 };
 
 const titles = {
@@ -542,11 +550,12 @@ function renderOptions() {
     </div>`).join("");
 }
 
-function updateRunState(payload) {
+function updateRunState(payload, preserveReviewNeeds = false) {
   byId("sweep-results").innerHTML = "";
   byId("tune-results").innerHTML = "";
   state.payload = payload;
   state.swapPreview = null;
+  if (!preserveReviewNeeds) state.reviewNeeds = [];
   state.dirty = false;
   state.layouts = payload.draft.packets.map((packet) => ({
     tossups: [...packet.tossups],
@@ -652,7 +661,10 @@ function reviewMessage() {
   if (!state.payload) return "";
   const report = state.payload.draft.report;
   if (report.hard_errors.length) {
-    return `<div class="review-banner error"><strong>Hard-rule violations: ${report.hard_errors.length}</strong><ul>${report.hard_errors.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul></div>`;
+    const suggestions = report.hard_suggestions?.length
+      ? `<p><strong>Suggested fixes</strong></p><ul>${report.hard_suggestions.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>`
+      : "";
+    return `<div class="review-banner error"><strong>Hard-rule violations: ${report.hard_errors.length}</strong><ul>${report.hard_errors.map((message) => `<li>${escapeHtml(message)}</li>`).join("")}</ul>${suggestions}</div>`;
   }
   const preferences = report.approved_pairs_together || [];
   const preferenceNotice = preferences.length
@@ -682,6 +694,13 @@ function renderReview() {
   }
   const questions = Object.fromEntries(state.payload.draft.questions.map((question) => [question.id, question]));
   const packets = state.payload.draft.packets;
+  if (state.reviewNeeds.length) {
+    const names = state.reviewNeeds.map((index) =>
+      `<span>${escapeHtml(packets[index]?.name || `Packet ${index + 1}`)}
+      <button type="button" class="link-button" data-review-needs-clear="${index}" title="Clear after reviewing this packet">Mark reviewed</button></span>`
+    ).join(" · ");
+    summary.insertAdjacentHTML("afterbegin", `<div class="review-banner warn"><strong>Packets needing review:</strong> ${names}. Recheck conflicts introduced by recent replacements.</div>`);
+  }
   if (state.reviewPacket >= packets.length) state.reviewPacket = 0;
   const packetIndex = state.reviewPacket;
   const packet = packets[packetIndex];
@@ -717,9 +736,22 @@ function renderReview() {
         <header class="packet-header">
           <strong>${escapeHtml(packet.name)}</strong>
           <span>${state.layouts[packetIndex].tossups.length} tossups · ${state.layouts[packetIndex].bonuses.length} bonuses</span>
+          <span class="actions">
+            <button type="button" class="button secondary small" data-review-history="undo" ${state.reviewHistory?.length ? "" : "disabled"}>Undo move</button>
+            <button type="button" class="button secondary small" data-review-history="redo" ${state.reviewFuture?.length ? "" : "disabled"}>Redo move</button>
+            <label>View
+              <select data-review-view aria-label="Packet review layout">
+                <option value="cards"${state.reviewViewMode === "cards" ? " selected" : ""}>Cards</option>
+                <option value="table"${state.reviewViewMode === "table" ? " selected" : ""}>Table</option>
+              </select>
+            </label>
+          </span>
         </header>
+        ${renderPacketTagSummary(state.layouts[packetIndex], questions)}
         <div class="packet-body">
-          ${renderPacketRows(state.layouts[packetIndex], packetIndex, questions)}
+          ${state.reviewViewMode === "table"
+            ? renderPacketTable(state.layouts[packetIndex], packetIndex, questions)
+            : renderPacketRows(state.layouts[packetIndex], packetIndex, questions)}
         </div>
       </article>
     </section>`;
@@ -743,6 +775,58 @@ function setReviewTab(tab, focus = false) {
   }
   if (focus) byId(`review-tab-${tab}`).focus();
 }
+
+function rememberReviewPlacement() {
+  state.reviewHistory = state.reviewHistory || [];
+  state.reviewFuture = [];
+  state.reviewHistory.push(JSON.stringify(state.layouts));
+  if (state.reviewHistory.length > 50) state.reviewHistory.shift();
+}
+
+function markPacketsForReview(packetIndexes) {
+  state.reviewNeeds = [...new Set([...(state.reviewNeeds || []), ...packetIndexes])]
+    .filter((index) => Number.isInteger(index) && index >= 0);
+}
+
+let reviewDragId = null;
+let reviewDragType = null;
+let reviewDragFrom = null;
+
+byId("packet-list").addEventListener("dragstart", (event) => {
+  const cell = event.target.closest("[data-drag-id]");
+  if (!cell) return;
+  reviewDragId = cell.dataset.dragId;
+  reviewDragType = cell.dataset.dragType;
+  reviewDragFrom = Number(cell.dataset.dragFrom);
+  event.dataTransfer?.setData("text/plain", reviewDragId);
+});
+
+byId("packet-list").addEventListener("dragover", (event) => {
+  if (event.target.closest("[data-drag-id]")) event.preventDefault();
+});
+
+byId("packet-list").addEventListener("drop", (event) => {
+  const target = event.target.closest("[data-drag-id]");
+  if (!target || !reviewDragId || !state.layouts) return;
+  event.preventDefault();
+  const destination = Number(target.dataset.dragFrom);
+  const destinationType = target.dataset.dragType;
+  if (reviewDragType !== destinationType) return;
+  const sourceItems = state.layouts[reviewDragFrom][reviewDragType];
+  const sourceIndex = sourceItems.indexOf(reviewDragId);
+  if (sourceIndex < 0) return;
+  rememberReviewPlacement();
+  sourceItems.splice(sourceIndex, 1);
+  const destinationItems = state.layouts[destination][destinationType];
+  const targetIndex = destinationItems.indexOf(target.dataset.dragId);
+  destinationItems.splice(targetIndex < 0 ? destinationItems.length : targetIndex, 0, reviewDragId);
+  state.dirty = true;
+  markPacketsForReview([reviewDragFrom, destination]);
+  reviewDragId = null;
+  reviewDragType = null;
+  reviewDragFrom = null;
+  renderReview();
+});
 
 byId("packet-list").addEventListener("click", (event) => {
   const tab = event.target.closest("[data-review-tab]");
@@ -829,7 +913,7 @@ function renderConcernsOverview() {
         · ${escapeHtml(concernStatusLabel(item.status))} — ${escapeHtml(describe(item))}
         <button type="button" class="button secondary small" data-concern-restore="${escapeHtml(item.id)}" data-concern-ids="${escapeHtml(item.ids.join(","))}">${item.status === "dismissed" ? "Restore" : "Reopen"}</button>
         ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
-        ${item.status === "resolved" && item.question_ids?.length === 2 ? `<label class="inline-check"><input type="checkbox" data-concern-ids="${escapeHtml(item.ids.join(","))}" data-history-preference="${escapeHtml(item.id)}" ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+        ${item.status === "resolved" ? pairSeverityControl(item, item.ids.join(","), true) : ""}
       </li>`).join("")}
     </ul></details>` : ""}</div>`;
 }
@@ -841,6 +925,25 @@ function concernStatusLabel(status) {
     dismissed: "Dismissed",
     resolved: "Resolved",
   })[status] || "Not reviewed";
+}
+
+function concernSeverity(item) {
+  if (item.severity === "none" || item.severity === "soft" || item.severity === "hard") return item.severity;
+  return item.preference ? "soft" : "none";
+}
+
+function pairSeverityControl(item, ids, history = false) {
+  if ((item.question_ids || []).length !== 2) return "";
+  const severity = concernSeverity(item);
+  const idPrefix = history ? "data-history-severity" : "data-concern-severity";
+  return `<label class="inline-check">Pair choice
+    <select ${idPrefix}="${escapeHtml(ids)}">
+      <option value="none"${severity === "none" ? " selected" : ""}>Not a conflict</option>
+      <option value="soft"${severity === "soft" ? " selected" : ""}>Soft conflict — prefer separation</option>
+      <option value="hard"${severity === "hard" ? " selected" : ""}>Hard conflict — keep apart</option>
+    </select>
+  </label>
+  <p class="small muted-text">Soft pairs may share a packet; hard pairs are prevented from sharing in future reruns. Hard infeasibility is reported instead of silently ignored.</p>`;
 }
 
 function renderMarksSummary() {
@@ -886,6 +989,10 @@ function renderDistribution(review) {
 }
 
 function renderConcerns(packetIndex, review, questions) {
+  const statusFilter = state.conflictStatusFilter || "all";
+  const pairFilter = state.conflictPairFilter || "all";
+  const categoryFilter = state.conflictCategoryFilter || "all";
+  const conflictLimit = state.conflictLimit || 20;
   const recorded = Object.values(state.concerns).filter((item) =>
     item.packet === packetIndex && item.kind !== "note" && !isUnreviewedSubcategorySuggestion(item)
   );
@@ -916,13 +1023,54 @@ function renderConcerns(packetIndex, review, questions) {
       ${reasonsOf(item)}
       ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
       <label>Editor note <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
-      ${(item.question_ids || []).length === 2 && status === "confirmed" ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+      ${(item.question_ids || []).length === 2 && status === "confirmed" ? pairSeverityControl(item, item.ids.join(",")) : ""}
       <div class="actions">${actions}
         <button type="button" class="button secondary small" data-concern-save>Save note</button>
         ${(item.question_ids || []).length === 2 ? `<button type="button" class="button secondary small" data-concern-suggest ${state.dirty ? "disabled" : ""}>Suggest swaps</button>` : ""}
       </div>${renderSwapPreview(questions, pairKey(item.question_ids))}</li>`;
   };
-  const rows = activeItems.map(renderItem).join("");
+  const categories = [...new Set(activeItems.flatMap((item) =>
+    (item.question_ids || []).map((id) => questions[id]?.category).filter(Boolean)
+  ))].sort();
+  const filteredItems = activeItems.filter((item) => {
+    const statusMatches = statusFilter === "all" ||
+      item.status === statusFilter ||
+      (statusFilter === "active" && ["unreviewed", "confirmed"].includes(item.status));
+    const pairMatches = pairFilter === "all" ||
+      (pairFilter === "pair" && (item.question_ids || []).length === 2) ||
+      (pairFilter === "single" && (item.question_ids || []).length !== 2);
+    const categoryMatches = categoryFilter === "all" ||
+      (item.question_ids || []).some((id) => questions[id]?.category === categoryFilter);
+    return statusMatches && pairMatches && categoryMatches;
+  });
+  const visibleItems = filteredItems.slice(0, conflictLimit);
+  const filters = `<div class="field-grid three conflict-filters">
+    <label>Status
+      <select data-conflict-filter="status">
+        <option value="all"${statusFilter === "all" ? " selected" : ""}>All</option>
+        <option value="active"${statusFilter === "active" ? " selected" : ""}>Active</option>
+        <option value="unreviewed"${statusFilter === "unreviewed" ? " selected" : ""}>Not reviewed</option>
+        <option value="confirmed"${statusFilter === "confirmed" ? " selected" : ""}>Kept</option>
+      </select>
+    </label>
+    <label>Pair type
+      <select data-conflict-filter="pair">
+        <option value="all"${pairFilter === "all" ? " selected" : ""}>All pairs</option>
+        <option value="pair"${pairFilter === "pair" ? " selected" : ""}>Question pairs</option>
+        <option value="single"${pairFilter === "single" ? " selected" : ""}>Single-question notes</option>
+      </select>
+    </label>
+    <label>Category
+      <select data-conflict-filter="category">
+        <option value="all"${categoryFilter === "all" ? " selected" : ""}>All categories</option>
+        ${categories.map((category) => `<option value="${escapeHtml(category)}"${categoryFilter === category ? " selected" : ""}>${escapeHtml(category)}</option>`).join("")}
+      </select>
+    </label>
+  </div>`;
+  const loadMore = filteredItems.length > visibleItems.length
+    ? `<button type="button" class="button secondary small" data-conflict-more>Show ${Math.min(20, filteredItems.length - visibleItems.length)} more (${filteredItems.length - visibleItems.length} remaining)</button>`
+    : "";
+  const rows = visibleItems.map(renderItem).join("");
   const dismissed = dismissedItems.length
     ? `<details class="concern-history"><summary>Dismissed suggestions (${dismissedItems.length})</summary><ul>
         ${dismissedItems.map((item) => `<li class="concern-item" data-concern-id="${escapeHtml(item.id)}" data-concern-ids="${escapeHtml(item.ids.join(","))}">
@@ -948,8 +1096,9 @@ function renderConcerns(packetIndex, review, questions) {
       <li><b>Resolved: I fixed this:</b> you addressed a kept concern; it moves to history.</li>
     </ul>
     <label class="inline-check"><input type="checkbox" data-question-text-toggle ${questionTextExpanded() ? "checked" : ""}> Show question text</label>
+    ${filters}
     ${references ? `<h4>Hard-rule references</h4><ul class="concern-list">${references}</ul>` : ""}
-    ${rows ? `<ul class="concern-list">${rows}</ul>` : '<p>No active suggestions for this packet. Hard-rule violations, if any, remain listed under Distribution Check.</p>'}
+    ${rows ? `<ul class="concern-list">${rows}</ul>${loadMore}` : '<p>No active suggestions match these filters. Hard-rule violations, if any, remain listed under Distribution Check.</p>'}
     ${dismissed}</article>`;
 }
 
@@ -960,7 +1109,7 @@ function renderEditorNotes(packetIndex, questions) {
     <div class="concern-title"><strong>Editor note</strong><span class="concern-status">${escapeHtml(concernStatusLabel(item.status))}</span></div>
     ${(item.question_ids || []).map((id) => renderQuestionContext(id, questions)).join("")}
     <label>Observation <input class="concern-note" maxlength="500" value="${escapeHtml(item.note || "")}"></label>
-    ${(item.question_ids || []).length === 2 && item.status === "confirmed" ? `<label class="inline-check"><input type="checkbox" data-concern-preference ${item.preference ? "checked" : ""}> Use this pair as an opt-in soft preference in future drafts and suggested fixes</label>` : ""}
+    ${(item.question_ids || []).length === 2 && item.status === "confirmed" ? pairSeverityControl(item, item.id) : ""}
     <div class="actions"><button type="button" class="button secondary small" data-concern-status="resolved">Resolved: I fixed this</button>
       <button type="button" class="button secondary small" data-concern-save>Save note</button>
       ${(item.question_ids || []).length === 2 ? `<button type="button" class="button secondary small" data-concern-suggest ${state.dirty ? "disabled" : ""}>Suggest swaps</button>` : ""}</div>
@@ -970,7 +1119,7 @@ function renderEditorNotes(packetIndex, questions) {
     .map((id) => `<option value="${escapeHtml(id)}">${escapeHtml(`${locationLabel(id)} · ${answerPreview(questions[id])}`)}</option>`).join("");
   const markEditor = state.markEditor ? renderMarkEditor(state.markEditor.questionId, questions) : "";
   return `<article class="card editor-notes-card"><h3>Editor notes and question marks</h3>
-    <p class="small muted-text">Use an editor note for your own observation, or use ⚑ on a question to flag it for follow-up. These are separate from generated suggestions. Only an explicitly selected pair preference or label can influence later drafts; neither changes hard-rule validation.</p>
+    <p class="small muted-text">Use an editor note for your own observation, or use ⚑ on a question to flag it for follow-up. Pair choices do not become constraints until you use the Soft or Hard conflict setting.</p>
     <label>Question to mark <select id="mark-question"><option value="">Choose a question</option>${choices}</select></label>
     <button type="button" class="button secondary small" data-mark-select-open>Add or edit question mark</button>
     ${markEditor}
@@ -980,6 +1129,13 @@ function renderEditorNotes(packetIndex, questions) {
       <label>Second question (optional) <select id="concern-second"><option value="">None</option>${choices}</select></label>
     </div>
     <label>Observation <input id="concern-new-note" maxlength="500" placeholder="What should be reviewed?"></label>
+    <label>Pair choice (when two questions are selected)
+      <select id="concern-new-severity">
+        <option value="none">Not a conflict</option>
+        <option value="soft">Soft conflict — prefer separation</option>
+        <option value="hard">Hard conflict — keep apart</option>
+      </select>
+    </label>
     <button type="button" class="button secondary small" id="concern-add">Add editor note</button>
     <button type="button" class="button secondary small danger" data-reset-notes>Reset all notes and concerns…</button>
   </article>`;
@@ -1053,6 +1209,46 @@ function formatText(value) {
 }
 
 // Tossup N and bonus N share a grid row so numbered pairs line up.
+function renderPacketTagSummary(layout, questions) {
+  const ids = [...layout.tossups, ...layout.bonuses];
+  const eras = [...new Set(ids.map((id) => questions[id]?.era).filter(Boolean))];
+  const regions = [...new Set(ids.map((id) => questions[id]?.region).filter(Boolean))];
+  if (!eras.length && !regions.length) return "";
+  return `<div class="small muted-text packet-tag-summary">
+    ${eras.length ? `<span><strong>Eras:</strong> ${eras.map(escapeHtml).join(", ")}</span>` : ""}
+    ${regions.length ? `<span><strong>Regions:</strong> ${regions.map(escapeHtml).join(", ")}</span>` : ""}
+  </div>`;
+}
+
+function renderPacketTable(layout, packetIndex, questions) {
+  const rows = [];
+  const max = Math.max(layout.tossups.length, layout.bonuses.length);
+  for (let index = 0; index < max; index += 1) {
+    for (const [type, id] of [["TU", layout.tossups[index]], ["B", layout.bonuses[index]]]) {
+      if (!id) continue;
+      const question = questions[id];
+      const answer = question.type === "tossup"
+        ? question.answer
+        : (question.parts || []).map((part) => part.answer).join(" / ");
+      const questionText = question.type === "tossup"
+        ? question.question
+        : [question.leadin, ...(question.parts || []).map((part) => part.question)].filter(Boolean).join(" ");
+      rows.push(`<tr data-qid="${escapeHtml(id)}" tabindex="-1">
+        <td>${type} ${index + 1}</td>
+        <td>${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</td>
+        <td>${escapeHtml(question.era || "—")} / ${escapeHtml(question.region || "—")}</td>
+        <td>${escapeHtml(questionText)}</td>
+        <td>${escapeHtml(answer)}</td>
+        <td>${marksTouching(id).length ? "⚑ Marked" : "—"}</td>
+      </tr>`);
+    }
+  }
+  return `<table class="review-table">
+    <thead><tr><th scope="col">Question</th><th scope="col">Category</th><th scope="col">Era / region</th><th scope="col">Question</th><th scope="col">Answer</th><th scope="col">Status</th></tr></thead>
+    <tbody>${rows.join("")}</tbody>
+  </table>`;
+}
+
 function renderPacketRows(layout, packetIndex, questions) {
   const rows = Math.max(layout.tossups.length, layout.bonuses.length);
   let html = `<h4 class="column-head">tossups · ${layout.tossups.length}</h4><h4 class="column-head">bonuses · ${layout.bonuses.length}</h4>`;
@@ -1072,14 +1268,14 @@ function renderQuestionCell(id, index, type, packetIndex, questions) {
   const badge = touching.length
     ? `<span class="mark-badge" title="${escapeHtml(touching.map((mark) => mark.note).filter(Boolean).join(" · ") || "Marked as a possible conflict")}">⚑ Possible conflict</span>`
     : "";
-  return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}" tabindex="-1"><div class="question-row">
+  return `<div class="question-cell${touching.length ? " marked" : ""}" data-qid="${escapeHtml(id)}" data-drag-id="${escapeHtml(id)}" data-drag-type="${type}" data-drag-from="${packetIndex}" draggable="true" tabindex="-1"><div class="question-row">
       <span class="question-number">${String(index + 1).padStart(2, "0")}</span>
       <div class="question-main">
         <span class="topic-tag">${escapeHtml(question.category)} / ${escapeHtml(question.subcategory)}</span>${badge}
         ${body}
       </div>
       <div class="question-actions">
-        <button class="icon-button${touching.length || editing ? " active" : ""}" title="${editing ? "Editor mark form open" : "Add or edit an editor mark"}" aria-label="Add or edit editor mark" aria-expanded="${Boolean(editing)}" data-mark-open="${escapeHtml(id)}">⚑</button>
+        <button class="icon-button${touching.length || editing ? " active" : ""}" title="${editing ? "Editor mark form open" : "Add or edit an editor mark"}" aria-label="Add or edit editor mark" aria-expanded="${Boolean(editing)}" data-mark-open="${escapeHtml(id)}"><span aria-hidden="true">⚑</span> <span>Mark</span></button>
         <button class="icon-button" title="Move up" aria-label="Move up" data-order="up" data-packet="${packetIndex}" data-type="${type}" data-id="${escapeHtml(id)}">↑</button>
         <button class="icon-button" title="Move down" aria-label="Move down" data-order="down" data-packet="${packetIndex}" data-type="${type}" data-id="${escapeHtml(id)}">↓</button>
         <select class="move-select" aria-label="Move question to packet" data-move="${escapeHtml(id)}" data-type="${type}" data-from="${packetIndex}">
@@ -1149,6 +1345,12 @@ async function refreshMarks() {
 function renderMarkEditor(id, questions) {
   const existing = state.marks.find((mark) => mark.question_id === id && mark.status !== "removed");
   const partner = existing ? existing.other_id : "";
+  const existingPair = partner ? Object.values(state.concerns).find((item) =>
+    item.question_ids?.length === 2 &&
+    item.question_ids.includes(id) &&
+    item.question_ids.includes(partner)
+  ) : null;
+  const existingSeverity = existingPair ? concernSeverity(existingPair) : "none";
   const options = Object.keys(state.locations).filter((other) => other !== id).map((other) =>
     `<option value="${escapeHtml(other)}"${other === partner ? " selected" : ""} title="${escapeHtml(fullAnswer(questions[other]))}">${escapeHtml([
       locationLabel(other),
@@ -1159,7 +1361,11 @@ function renderMarkEditor(id, questions) {
     <p><strong>Editor mark:</strong> your own follow-up note, separate from generated suggestions. It does not affect scores or hard-rule validation.</p>
     <label>Possible conflict with <select class="mark-other"><option value="">(no specific question)</option>${options}</select></label>
     <label>Note <textarea class="mark-note" maxlength="500" rows="2" placeholder="Optional: what overlaps or why this worries you">${escapeHtml(existing ? existing.note : "")}</textarea></label>
-    <label class="inline-check"><input type="checkbox" class="mark-also-label"> Also record the pair as “Too similar” for re-runs that use pair labels</label>
+    <label>Pair choice <select class="mark-severity">
+      <option value="none"${existingSeverity === "none" ? " selected" : ""}>Not a conflict</option>
+      <option value="soft"${existingSeverity === "soft" ? " selected" : ""}>Soft conflict — prefer separation</option>
+      <option value="hard"${existingSeverity === "hard" ? " selected" : ""}>Hard conflict — keep apart</option>
+    </select></label>
     <div class="mark-buttons">
       <button type="button" class="button small primary" data-mark-save>Save mark</button>
       ${existing ? `<button type="button" class="button small secondary" data-mark-status="${existing.status === "open" ? "resolved" : "open"}" data-mark-target="${escapeHtml(existing.mark_id)}">${existing.status === "open" ? "Mark resolved" : "Reopen"}</button>
@@ -1173,16 +1379,34 @@ function renderMarkEditor(id, questions) {
 async function saveMark(editor, status) {
   const note = editor.querySelector(".mark-note");
   const other = editor.querySelector(".mark-other");
-  const alsoLabel = editor.querySelector(".mark-also-label").checked;
+  const severity = editor.querySelector(".mark-severity")?.value || "none";
   const body = { note: note.value, other_id: other.value || null };
   if (editor.dataset.markId) body.mark_id = editor.dataset.markId; else body.question_id = editor.dataset.markEditor;
   if (status) body.status = status;
-  if (alsoLabel && other.value) body.also_label = "similar";
+  if (severity === "hard" && other.value) body.also_label = "similar";
   try {
     state.marks = (await api("/api/mark", body)).marks;
+    if (other.value) {
+      const first = editor.dataset.markEditor;
+      const ids = [first, other.value].sort();
+      const id = `note:${ids.join("|")}`;
+      state.concerns[id] = {
+        id, packet: state.reviewPacket, kind: "note", reason: "",
+        note: note.value, question_ids: [first, other.value],
+        status: status === "resolved" ? "resolved" : "confirmed",
+        severity, preference: severity === "soft",
+      };
+    }
     state.markEditor = null;
     renderReview();
     scheduleAutosave();
+    setNotice(
+      status === "resolved" ? "Editor mark resolved." :
+      status === "removed" ? "Editor mark removed." :
+      status === "open" ? "Editor mark reopened." :
+      "Editor mark saved.",
+      "success",
+    );
   } catch (error) { setNotice(error.message, "error"); }
 }
 
@@ -1227,7 +1451,8 @@ function restoreConcern(ids) {
     state.concerns[id] = {
       ...item,
       status: item.status === "resolved" || item.kind === "note" ? "confirmed" : "unreviewed",
-      preference: item.status === "resolved" && Boolean(item.preference),
+      severity: item.status === "resolved" ? concernSeverity(item) : "none",
+      preference: item.status === "resolved" && concernSeverity(item) === "soft",
     };
   }
   renderReview();
@@ -1278,6 +1503,15 @@ function handleMarkClick(event) {
 byId("packet-list").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", handleMarkClick);
 byId("review-summary").addEventListener("click", (event) => {
+  const reviewed = event.target.closest("[data-review-needs-clear]");
+  if (reviewed) {
+    const index = Number(reviewed.dataset.reviewNeedsClear);
+    state.reviewNeeds = (state.reviewNeeds || []).filter((packet) => packet !== index);
+    renderReview();
+    scheduleAutosave();
+    setNotice("Packet review completed.", "success");
+    return;
+  }
   const restore = event.target.closest("[data-concern-restore]");
   if (restore) {
     restoreConcern((restore.dataset.concernIds || restore.dataset.concernRestore).split(","));
@@ -1292,20 +1526,76 @@ byId("review-summary").addEventListener("click", (event) => {
   renderReview();
 });
 byId("review-summary").addEventListener("change", (event) => {
-  const checkbox = event.target.closest("[data-history-preference]");
-  if (!checkbox) return;
-  for (const id of (checkbox.dataset.concernIds || checkbox.dataset.historyPreference).split(",")) {
+  const severity = event.target.closest("[data-history-severity]");
+  if (!severity) return;
+  for (const id of severity.dataset.historySeverity.split(",")) {
     const item = state.concerns[id];
-    if (item && item.status === "resolved") item.preference = checkbox.checked;
+    if (item && item.status === "resolved") {
+      item.severity = severity.value;
+      item.preference = severity.value === "soft";
+    }
   }
 });
 byId("packet-list").addEventListener("change", (event) => {
+  const view = event.target.closest("[data-review-view]");
+  if (view?.dataset?.reviewView !== undefined) {
+    state.reviewViewMode = view.value === "table" ? "table" : "cards";
+    renderReview();
+    scheduleAutosave();
+    return;
+  }
+  const filter = event.target.closest("[data-conflict-filter]");
+  if (filter?.dataset?.conflictFilter) {
+    if (filter.dataset.conflictFilter === "status") state.conflictStatusFilter = filter.value;
+    if (filter.dataset.conflictFilter === "pair") state.conflictPairFilter = filter.value;
+    if (filter.dataset.conflictFilter === "category") state.conflictCategoryFilter = filter.value;
+    state.conflictLimit = 20;
+    renderReview();
+    return;
+  }
+  const severity = event.target.closest("[data-concern-severity]");
+  if (severity?.dataset?.concernSeverity) {
+    for (const id of severity.dataset.concernSeverity.split(",")) {
+      const item = state.concerns[id];
+      if (item) {
+        item.severity = severity.value;
+        item.preference = severity.value === "soft";
+        state.concerns[id] = item;
+      }
+    }
+  }
   const toggle = event.target.closest("[data-question-text-toggle]");
   if (!toggle) return;
   state.showQuestionText = toggle.checked;
   renderReview();
 });
 byId("packet-list").addEventListener("click", (event) => {
+  const historyButton = event.target.closest("[data-review-history]");
+  if (historyButton) {
+    const action = historyButton.dataset.reviewHistory;
+    if (action === "undo" && state.reviewHistory?.length) {
+      state.reviewFuture = state.reviewFuture || [];
+      state.reviewFuture.push(JSON.stringify(state.layouts));
+      state.layouts = JSON.parse(state.reviewHistory.pop());
+      state.dirty = true;
+      markPacketsForReview(state.layouts.map((_layout, index) => index));
+      renderReview();
+    } else if (action === "redo" && state.reviewFuture?.length) {
+      state.reviewHistory = state.reviewHistory || [];
+      state.reviewHistory.push(JSON.stringify(state.layouts));
+      state.layouts = JSON.parse(state.reviewFuture.pop());
+      state.dirty = true;
+      markPacketsForReview(state.layouts.map((_layout, index) => index));
+      renderReview();
+    }
+    return;
+  }
+  const conflictMore = event.target.closest("[data-conflict-more]");
+  if (conflictMore) {
+    state.conflictLimit += 20;
+    renderReview();
+    return;
+  }
   const restore = event.target.closest("[data-concern-restore]");
   if (restore) {
     restoreConcern((restore.dataset.concernIds || restore.dataset.concernRestore).split(","));
@@ -1319,7 +1609,8 @@ byId("packet-list").addEventListener("click", (event) => {
     if (!item || state.dirty) return;
     requestSwaps(suggest, {
       first_id: item.question_ids[0], second_id: item.question_ids[1], kind: item.kind,
-      preferred_pairs: Object.values(state.concerns).filter((entry) => entry.preference && entry.question_ids?.length === 2).map((entry) => entry.question_ids),
+      preferred_pairs: Object.values(state.concerns).filter((entry) => concernSeverity(entry) === "soft" && entry.question_ids?.length === 2).map((entry) => entry.question_ids),
+      hard_pairs: Object.values(state.concerns).filter((entry) => concernSeverity(entry) === "hard" && entry.question_ids?.length === 2).map((entry) => entry.question_ids),
       limit: 3,
     }, pairKey(item.question_ids));
     return;
@@ -1338,7 +1629,8 @@ byId("packet-list").addEventListener("click", (event) => {
     setBusy(undo, true, "Undoing…");
     api("/api/review", { packets: swap.beforeLayouts }).then((payload) => {
       state.lastSwap = null;
-      updateRunState(payload);
+      state.reviewNeeds = [];
+      updateRunState(payload, true);
       setNotice("Swap undone and distribution revalidated.", "success");
     }).catch((error) => setNotice(error.message, "error"))
       .finally(() => setBusy(undo, false));
@@ -1358,7 +1650,17 @@ byId("packet-list").addEventListener("click", (event) => {
     const beforeLayouts = JSON.parse(preview.before);
     const beforeScore = Number(state.payload.draft.report.score.total);
     api("/api/review", { packets: candidate.layouts }).then((payload) => {
-      updateRunState(payload);
+      updateRunState(payload, true);
+      state.reviewNeeds = candidate.layouts
+        .map((layout, index) => {
+          const before = beforeLayouts[index];
+          const beforeIds = new Set([...(before.tossups || []), ...(before.bonuses || [])]);
+          const afterIds = new Set([...(layout.tossups || []), ...(layout.bonuses || [])]);
+          const changed = [...beforeIds].some((id) => !afterIds.has(id)) ||
+            [...afterIds].some((id) => !beforeIds.has(id));
+          return changed ? index : null;
+        })
+        .filter((index) => index !== null);
       state.lastSwap = { beforeLayouts, beforeScore, after: JSON.stringify(state.layouts) };
       renderReview();
       setNotice("Swap applied and distribution revalidated. Recheck the affected packets.", "success");
@@ -1374,14 +1676,17 @@ byId("packet-list").addEventListener("click", (event) => {
     const item = members[0];
     const current = groupStatus(members);
     const status = button.dataset.concernStatus || current || "unreviewed";
-    let preference = row.querySelector("[data-concern-preference]")?.checked || false;
-    if (status === "confirmed" && current !== "confirmed" && (item.question_ids || []).length === 2 && !preference) {
-      preference = window.confirm("Use this pair as an opt-in soft preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
+    const severityControl = row.querySelector("[data-concern-severity]");
+    const severity = severityControl?.value || concernSeverity(item);
+    let preference = severity === "soft";
+    if (status === "dismissed" || status === "unreviewed") {
+      preference = false;
     }
-    if (status === "dismissed" || status === "unreviewed") preference = false;
     const note = row.querySelector(".concern-note")?.value ?? item.note ?? "";
     for (const member of members) {
-      state.concerns[member.id] = { ...member, packet: state.reviewPacket, status, preference, note };
+      state.concerns[member.id] = { ...member, packet: state.reviewPacket, status,
+        severity: status === "dismissed" || status === "unreviewed" ? "none" : severity,
+        preference, note };
     }
     renderReview();
     return;
@@ -1393,20 +1698,25 @@ byId("packet-list").addEventListener("click", (event) => {
   if (!note) { setNotice("Enter an observation before adding it.", "error"); return; }
   if (second && (!first || first === second)) { setNotice("Choose two different questions, or leave the second question blank.", "error"); return; }
   const id = `note:${crypto.randomUUID()}`;
-  const preference = Boolean(second) && window.confirm("Use this pair as an opt-in soft preference in future drafts and suggested fixes? The app will try to separate them, but it is not a hard rule.");
-  state.concerns[id] = { id, packet: state.reviewPacket, kind: "note", reason: "", note, question_ids: [first, second].filter(Boolean), status: "confirmed", preference };
+  const severity = second ? (byId("concern-new-severity")?.value || "none") : "none";
+  state.concerns[id] = {
+    id, packet: state.reviewPacket, kind: "note", reason: "", note,
+    question_ids: [first, second].filter(Boolean), status: "confirmed",
+    severity, preference: severity === "soft",
+  };
   renderReview();
 });
 byId("packet-list").addEventListener("input", (event) => {
   const row = event.target.closest("[data-concern-id]");
-  if (!row || !event.target.matches(".concern-note, [data-concern-preference]")) return;
+  if (!row || !event.target.matches(".concern-note")) return;
   const members = (row.dataset.concernIds || row.dataset.concernId).split(",").map(concernItem).filter(Boolean);
   const status = groupStatus(members);
   for (const item of members) {
     state.concerns[item.id] = {
       ...item, packet: state.reviewPacket, status: status || "unreviewed",
       note: row.querySelector(".concern-note").value,
-      preference: row.querySelector("[data-concern-preference]")?.checked || false,
+      severity: concernSeverity(item),
+      preference: concernSeverity(item) === "soft",
     };
   }
 });
@@ -1920,7 +2230,10 @@ byId("run-build").addEventListener("click", async (event) => {
         classify_missing: byId("classify-missing").checked,
       },
       preferred_pairs: Object.values(state.concerns)
-        .filter((item) => item.preference && item.question_ids?.length === 2)
+        .filter((item) => concernSeverity(item) === "soft" && item.question_ids?.length === 2)
+        .map((item) => item.question_ids),
+      hard_pairs: Object.values(state.concerns)
+        .filter((item) => concernSeverity(item) === "hard" && item.question_ids?.length === 2)
         .map((item) => item.question_ids),
       soft_weights: {
         adjacent_category: Number(byId("weight-adjacent").value),
@@ -1963,8 +2276,10 @@ byId("packet-list").addEventListener("click", (event) => {
   const index = sequence.indexOf(button.dataset.id);
   const target = button.dataset.order === "up" ? index - 1 : index + 1;
   if (index < 0 || target < 0 || target >= sequence.length) return;
+  rememberReviewPlacement();
   [sequence[index], sequence[target]] = [sequence[target], sequence[index]];
   state.dirty = true;
+  markPacketsForReview([packet]);
   renderReview();
 });
 byId("packet-list").addEventListener("change", (event) => {
@@ -1983,9 +2298,11 @@ byId("packet-list").addEventListener("change", (event) => {
   const sourceQuestions = state.layouts[source][type];
   const index = sourceQuestions.indexOf(select.dataset.move);
   if (index < 0) return;
+  rememberReviewPlacement();
   const [questionId] = sourceQuestions.splice(index, 1);
   state.layouts[destination][type].push(questionId);
   state.dirty = true;
+  markPacketsForReview([source, destination]);
   renderReview();
 });
 byId("apply-review").addEventListener("click", async (event) => {
@@ -1996,7 +2313,7 @@ byId("apply-review").addEventListener("click", async (event) => {
   const timer = startProgress("Recalculating placements", ["Checking hard rules and soft scores"]);
   try {
     const payload = await api("/api/review", { packets: state.layouts });
-    updateRunState(payload);
+    updateRunState(payload, true);
     state.dirty = false;
     renderReview();
     setNotice("Placements renumbered and recalculated against hard rules and soft scores.", "success");
@@ -2011,7 +2328,7 @@ byId("run-audit").addEventListener("click", async (event) => {
   try {
     if (state.dirty) {
       const payload = await api("/api/review", { packets: state.layouts });
-      updateRunState(payload);
+      updateRunState(payload, true);
       state.dirty = false;
     }
     const result = await api("/api/audit", { request: byId("audit-request").value });
@@ -2116,7 +2433,8 @@ byId("audit-results").addEventListener("click", async (event) => {
   try {
     const payload = await api("/api/rerun", {
       separate_flagged: separate,
-      preferred_pairs: Object.values(state.concerns).filter((item) => item.preference && item.question_ids?.length === 2).map((item) => item.question_ids),
+      preferred_pairs: Object.values(state.concerns).filter((item) => concernSeverity(item) === "soft" && item.question_ids?.length === 2).map((item) => item.question_ids),
+      hard_pairs: Object.values(state.concerns).filter((item) => concernSeverity(item) === "hard" && item.question_ids?.length === 2).map((item) => item.question_ids),
     });
     updateRunState(payload);
     const result = await api("/api/audit", { request: byId("audit-request").value });
@@ -2159,7 +2477,17 @@ byId("export-packets").addEventListener("click", async (event) => {
       front_packet_name: byId("export-packet-name").checked,
       front_authors: byId("export-front-authors").checked,
     };
-    const result = await api("/api/export", { formats, selection, authors: state.authors, zip: true });
+    const hardPairs = Object.values(state.concerns)
+      .filter((item) => concernSeverity(item) === "hard" && item.question_ids?.length === 2)
+      .map((item) => item.question_ids);
+    const result = await api("/api/export", {
+      formats,
+      selection,
+      authors: state.authors,
+      zip: true,
+      strict_hard_pairs: byId("export-strict-hard-pairs").checked,
+      hard_pairs: hardPairs,
+    });
     result.files.forEach((file, index) => {
       window.setTimeout(() => {
         const content = file.content_base64
@@ -2359,6 +2687,29 @@ function setNavState(view, status, hint) {
   byId(`hint-${view}`).textContent = hint;
 }
 
+function renderExportSummary() {
+  const summary = byId("export-summary");
+  if (!summary) return;
+  if (!state.payload) {
+    summary.innerHTML = `<h3>Validated packet export</h3><p>Generate a build before exporting.</p>`;
+    return;
+  }
+  const report = state.payload.draft.report;
+  const openMarks = (state.marks || []).filter((mark) => mark.status === "open").length;
+  const openConcerns = Object.values(state.concerns).filter((item) =>
+    ["confirmed", "unreviewed"].includes(item.status) && item.kind !== "note"
+  ).length;
+  const hardPairs = Object.values(state.concerns).filter((item) =>
+    concernSeverity(item) === "hard" && item.question_ids?.length === 2
+  );
+  const pairCount = hardPairs.length;
+  summary.innerHTML = `<h3>Validated packet export</h3>
+    <p>${state.payload.draft.packets.length} packets · ${openMarks} open mark${openMarks === 1 ? "" : "s"} · ${openConcerns} open concern${openConcerns === 1 ? "" : "s"} · ${pairCount} hard conflict pair${pairCount === 1 ? "" : "s"}</p>
+    ${report.hard_errors.length ? `<div class="review-banner error">Hard-rule violations block export.</div>` : '<p>Hard-rule checks pass.</p>'}
+    ${state.reviewNeeds?.length ? `<p class="review-banner warn">${state.reviewNeeds.length} packet${state.reviewNeeds.length === 1 ? "" : "s"} still flagged for review.</p>` : ""}
+    <p class="small muted-text">Hard pairs can optionally block export. DOCX and PDF preserve source emphasis and the selected fields above.</p>`;
+}
+
 function updateChrome() {
   if (!state.options) return;
   const hasPool = Boolean(state.pool);
@@ -2419,6 +2770,7 @@ function updateChrome() {
     nav.querySelector(".page-nav-hint").textContent = hints[0] || "";
   });
   renderSummary(issues);
+  renderExportSummary();
 }
 
 document.addEventListener("click", (event) => {
@@ -2482,6 +2834,10 @@ function projectUi() {
   return {
     controls, quotas, patterns: state.patterns, concerns: state.concerns,
     layouts: state.layouts, dirty: state.dirty, reviewPacket: state.reviewPacket,
+    reviewNeeds: state.reviewNeeds || [],
+    reviewHistory: state.reviewHistory || [],
+    reviewFuture: state.reviewFuture || [],
+    reviewViewMode: state.reviewViewMode || "cards",
     templateDirty: state.templateDirty, source: state.poolSource || "", authors: state.authors,
     selections: currentSelections(),
   };
@@ -2600,7 +2956,9 @@ async function restoreProject(project) {
         concern.question_ids.some((qid) => !ids.tossups.has(qid) && !ids.bonuses.has(qid)) ||
         !["unreviewed", "confirmed", "dismissed", "resolved"].includes(concern.status) ||
         typeof concern.note !== "string" || concern.note.length > 500 ||
-        typeof concern.kind !== "string" || (concern.preference !== undefined && typeof concern.preference !== "boolean")) {
+        typeof concern.kind !== "string" ||
+        (concern.preference !== undefined && typeof concern.preference !== "boolean") ||
+        (concern.severity !== undefined && !["none", "soft", "hard"].includes(concern.severity))) {
       throw new Error("Project contains an invalid review concern.");
     }
   }
@@ -2624,6 +2982,12 @@ async function restoreProject(project) {
     document.querySelectorAll(`input[name="${inputName}"]`).forEach((input) => { input.checked = values.includes(input.value); });
   }
   state.concerns = project.ui.concerns;
+  state.reviewNeeds = Array.isArray(project.ui.reviewNeeds)
+    ? project.ui.reviewNeeds.filter((index) => Number.isInteger(index) && index >= 0)
+    : [];
+  state.reviewHistory = Array.isArray(project.ui.reviewHistory) ? project.ui.reviewHistory : [];
+  state.reviewFuture = Array.isArray(project.ui.reviewFuture) ? project.ui.reviewFuture : [];
+  state.reviewViewMode = project.ui.reviewViewMode === "table" ? "table" : "cards";
   state.authors = project.ui.authors || {};
   state.reviewPacket = Number(project.ui.reviewPacket) || 0;
   state.templateDirty = Boolean(project.ui.templateDirty);

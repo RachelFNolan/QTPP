@@ -34,6 +34,7 @@ function reviewHarness() {
     layouts: [{ tossups: ["tu-1"], bonuses: ["b-1"] }],
     reviewPacket: 0,
     concerns: {},
+    reviewNeeds: [],
     marks: [],
     markEditor: null,
     locations: {},
@@ -105,6 +106,45 @@ test("a successful new draft starts on Distribution Check without resetting on f
   context.api = async () => { throw new Error("Generation failed"); };
   await handler({ currentTarget: {} });
   assert.equal(state.reviewTab, "manual");
+});
+
+test("manual review can switch to a compact table", () => {
+  const h = reviewHarness();
+  h.state.reviewViewMode = "table";
+  h.context.renderReview();
+  h.context.setReviewTab("manual");
+  const html = h.byId("packet-list").innerHTML;
+  assert.match(html, /<table class="review-table">/);
+  assert.match(html, /data-review-view/);
+  assert.match(html, /Era \/ region/);
+});
+
+test("affected packets persist and can be marked reviewed", () => {
+  const h = reviewHarness();
+  h.state.reviewNeeds = [0];
+  h.context.renderReview();
+  assert.match(h.byId("review-summary").innerHTML, /Packets needing review/);
+  assert.match(h.byId("review-summary").innerHTML, /data-review-needs-clear="0"/);
+  h.click("review-summary", "[data-review-needs-clear]", { dataset: { reviewNeedsClear: "0" } });
+  assert.deepEqual(h.state.reviewNeeds, []);
+  assert.doesNotMatch(h.byId("review-summary").innerHTML, /Packets needing review/);
+});
+
+test("conflict review exposes filters and bounded pagination", () => {
+  const h = reviewHarness();
+  const review = h.state.payload.draft.packet_reviews[0];
+  for (let index = 0; index < 21; index += 1) {
+    review.suggestions.push({
+      id: `extra-${index}`, kind: "theme", reason: `Extra concern ${index}`,
+      question_ids: ["tu-1"],
+    });
+  }
+  h.context.renderReview();
+  const html = h.byId("packet-list").innerHTML;
+  assert.match(html, /data-conflict-filter="status"/);
+  assert.match(html, /data-conflict-filter="pair"/);
+  assert.match(html, /data-conflict-filter="category"/);
+  assert.match(html, /data-conflict-more/);
 });
 
 test("review tabs select one panel without rerendering or discarding shared input", () => {
@@ -263,6 +303,30 @@ test("unreviewed subcategory suggestions from older drafts are hidden", () => {
   assert.match(h.byId("review-summary").innerHTML, /Science \/ Physics/);
 });
 
+test("pair severity choices unify soft and hard conflict persistence", () => {
+  const h = reviewHarness();
+  h.state.concerns.s1 = { ...h.suggestion, packet: 0, status: "confirmed", severity: "none", preference: false };
+  h.context.renderReview();
+  const html = h.byId("packet-list").innerHTML;
+  assert.match(html, /Pair choice/);
+  assert.match(html, /Soft conflict — prefer separation/);
+  assert.match(html, /Hard conflict — keep apart/);
+
+  const select = { dataset: { concernSeverity: "s1" }, value: "hard" };
+  h.byId("packet-list").handlers.change[0]({
+    target: { closest() { return select; } },
+  });
+  assert.equal(h.state.concerns.s1.severity, "hard");
+  assert.equal(h.state.concerns.s1.preference, false);
+
+  select.value = "soft";
+  h.byId("packet-list").handlers.change[0]({
+    target: { closest() { return select; } },
+  });
+  assert.equal(h.state.concerns.s1.severity, "soft");
+  assert.equal(h.state.concerns.s1.preference, true);
+});
+
 test("dismissed suggestions can be restored; resolved pair preferences remain editable", () => {
   const h = reviewHarness();
   h.state.concerns.s1 = { ...h.suggestion, packet: 0, status: "confirmed", preference: true, note: "Check" };
@@ -279,17 +343,17 @@ test("dismissed suggestions can be restored; resolved pair preferences remain ed
   h.click("packet-list", "[data-concern-status], [data-concern-save]", button);
   assert.equal(h.state.concerns.s1.status, "resolved");
   assert.equal(h.state.concerns.s1.preference, true);
-  assert.match(h.byId("review-summary").innerHTML, /data-history-preference="s1" checked/);
+  assert.match(h.byId("review-summary").innerHTML, /data-history-severity="s1"/);
   assert.doesNotMatch(h.byId("packet-list").innerHTML, /data-concern-id="s1"/);
 
-  const checkbox = { dataset: { historyPreference: "s1" }, checked: false };
+  const severity = { dataset: { historySeverity: "s1" }, value: "none" };
   h.byId("review-summary").handlers.change[0]({
-    target: { closest() { return checkbox; } },
+    target: { closest() { return severity; } },
   });
   assert.equal(h.state.concerns.s1.preference, false);
-  checkbox.checked = true;
+  severity.value = "soft";
   h.byId("review-summary").handlers.change[0]({
-    target: { closest() { return checkbox; } },
+    target: { closest() { return severity; } },
   });
   h.click("review-summary", "[data-concern-restore]", { dataset: { concernRestore: "s1" } });
   assert.equal(h.state.concerns.s1.status, "confirmed");

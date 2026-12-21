@@ -101,13 +101,13 @@ build. See [`similarity.py`](../qtpp/similarity.py) and the
 
 ## Reading comparisons
 
-An editor may explicitly approve a confirmed pair as a preference for future
-drafts. The baseline and CP-SAT solvers add a separate soft cost of 1 for
-each approved pair that remains together, including tossup–bonus pairs; it
-does not make the pair a hard constraint. This cost is in addition to the
-ordinary similarity calculation and is not included in the displayed
-soft-score breakdown or random-baseline comparison. Approved pairs still
-together are listed in the draft report.
+An editor may choose Soft conflict or Hard conflict for a pair. Soft conflicts
+add a separate cost of 1 for each pair that remains together, including
+tossup–bonus pairs; they allow the pair to share a packet and do not change
+hard-rule validation. Hard conflicts are passed to the solver as separation
+constraints and prevent the pair from sharing a packet in future reruns. If
+the remaining constraints make a hard pair infeasible, the solver reports the
+infeasibility rather than silently ignoring it.
 
 The per-term normalization makes each scorer's random-layout mean approximately
 one unit per active term at weight 1. The workspace also reports improvement

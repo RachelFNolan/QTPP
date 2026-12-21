@@ -4,7 +4,7 @@ import random
 import time
 from collections import Counter
 from dataclasses import replace
-from itertools import product
+from itertools import combinations, product
 from typing import Sequence
 
 from .build_spec import (
@@ -46,6 +46,7 @@ def solve_baseline(
     max_attempts: int = 500,
     preferred_pairs: Sequence[tuple[str, str]] = (),
     scales: ScoreScales = ScoreScales(),
+    separate: Sequence[tuple[str, str]] = (),
 ) -> SolverResult:
     """Pure-Python solver: random hard-rule-valid construction plus swap local search.
 
@@ -60,11 +61,11 @@ def solve_baseline(
     scorer = CachedScorer(scorer)
     rng = random.Random(seed)
 
-    tossups, bonuses, attempts = construct_random(spec, index, rng, max_attempts)
+    tossups, bonuses, attempts = construct_random(spec, index, rng, max_attempts, separate)
 
     accepted = _local_search(
         index, tossups, bonuses, scorer, weights, rng, iterations, preferred_pairs,
-        scales,
+        scales, separate,
     )
     layouts = [
         optimize_order(
@@ -93,6 +94,7 @@ def construct_random(
     index: PoolIndex,
     rng: random.Random,
     max_attempts: int = 500,
+    separate: Sequence[tuple[str, str]] = (),
 ) -> tuple[list[list[str]], list[list[str]], int]:
     """Random hard-rule-valid packet contents (unoptimized); returns tossups, bonuses, attempts."""
     for attempts in range(1, max_attempts + 1):
@@ -103,7 +105,14 @@ def construct_random(
         layouts = [PacketLayout(tuple(t), tuple(b)) for t, b in zip(tossups, bonuses)]
         # Separation depends on ordering, which is optimized afterwards.
         errors, _ = validate_layouts(index, replace(spec, separation=None), layouts)
-        if not errors:
+        prohibited = {tuple(sorted(pair)) for pair in separate}
+        hard_together = any(
+            pair in prohibited
+            for layout in layouts
+            for packet_ids in [set((*layout.tossups, *layout.bonuses))]
+            for pair in combinations(packet_ids, 2)
+        )
+        if not errors and not hard_together:
             return tossups, bonuses, attempts
     raise InfeasibleError(
         [f"no hard-rule-valid construction found in {max_attempts} attempts"]
@@ -338,6 +347,7 @@ def _local_search(
     iterations: int,
     preferred_pairs: Sequence[tuple[str, str]] = (),
     scales: ScoreScales = ScoreScales(),
+    separate: Sequence[tuple[str, str]] = (),
 ) -> int:
     location: dict[str, tuple[int, bool, int] | None] = {
         question_id: None for question_id in (*index.tossup_ids, *index.bonus_ids)
@@ -353,6 +363,30 @@ def _local_search(
     selectors = list(swappable)
     accepted = 0
     preferred = {tuple(sorted(pair)) for pair in preferred_pairs}
+    prohibited = {tuple(sorted(pair)) for pair in separate}
+
+    def violates_hard_pair(packet_a: int, packet_b: int | None) -> bool:
+        if not prohibited:
+            return False
+        proposed = [
+            set((*packet_tossups, *packet_bonuses))
+            for packet_tossups, packet_bonuses in zip(tossups, bonuses)
+        ]
+        proposed[packet_a].discard(first)
+        proposed[packet_a].add(second)
+        if packet_b is None:
+            return any(
+                tuple(sorted(pair)) in prohibited
+                for packet_ids in proposed
+                for pair in combinations(sorted(packet_ids), 2)
+            )
+        proposed[packet_b].discard(second)
+        proposed[packet_b].add(first)
+        return any(
+            tuple(sorted(pair)) in prohibited
+            for packet_ids in proposed
+            for pair in combinations(sorted(packet_ids), 2)
+        )
 
     def penalty(packet: int, is_tossup: bool, position: int, question_id: str) -> float:
         base = placement_penalty(
@@ -381,6 +415,8 @@ def _local_search(
             first_location, second_location = second_location, first_location
         packet, is_tossup, position = first_location
         if second_location is not None and second_location[0] == packet:
+            continue
+        if violates_hard_pair(packet, second_location[0] if second_location is not None else None):
             continue
         delta = penalty(packet, is_tossup, position, second) - penalty(
             packet, is_tossup, position, first

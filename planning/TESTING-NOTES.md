@@ -54,7 +54,7 @@ These address fundamental usability issues or significant missing features.
 - **Impact:** Medium-High — export is critical deliverable
 
 ### 5. Add tabular summary and export
-- **Status:** New
+- **Status:** Done: Review now has a compact Cards/Table switch and packet-tag summary.
 - **Page:** Review page
 - **Issue:** No compact way to view progress and what's been packetized so far.
 - **Solution:**
@@ -95,6 +95,7 @@ These items work together to improve the conflict-resolution workflow:
 - Help users find manual swap candidates
 
 #### 7d. Make manual swapping easier
+- **Status:** Done: manual moves include up/down, Move controls and drag-and-drop; moves share Undo/Redo history.
 - Streamline UI for manual question swaps
 - Clearer drag-and-drop or selection interface
 
@@ -123,14 +124,14 @@ These items work together to improve the conflict-resolution workflow:
 - Better UX than cross-packet swaps
 
 #### 7i. Unify conflict severity choices
-- **Status:** New
+- **Status:** Done: concern and linked-mark pair choices now use Not a conflict / Soft conflict / Hard conflict.
 - **Page:** Review page (pair concerns and editor notes)
 - **Issue:** The soft pair preference and the “Too similar” label are separate controls with different persistence and effects, making the choice unclear.
 - **Solution:** Offer one explicit per-pair choice: **Not a conflict** (no constraint), **Soft conflict** (prefer separation but allow the pair together), or **Hard conflict** (prevent the pair sharing a packet in future reruns and drafts of the same question set). Explain the effect and persistence of each choice; report infeasibility rather than silently violating a hard conflict.
 - **Impact:** Medium — clarifies and unifies conflict decisions
 
 ### 8. Display detected tags on Review page
-- **Status:** New
+- **Status:** Done: packet review shows detected era and region tags.
 - **Page:** Review page
 - **Issue:** No visibility into detected region, era, thematic tags
 - **Solution:**
@@ -139,7 +140,7 @@ These items work together to improve the conflict-resolution workflow:
 - **Impact:** Medium — helps user understand categorization decisions
 
 ### 9. Tossup/Bonus display improvements
-- **Status:** New
+- **Status:** Done: Cards/Table presentation is available under the manual review view.
 - **Page:** Bottom of Review page
 - **Issue:** Side-by-side layout is good but could be better organized
 - **Solution:**
@@ -149,7 +150,7 @@ These items work together to improve the conflict-resolution workflow:
 - **Impact:** Low-Medium — nice-to-have improvement
 
 ### 10. Track packets needing review after question replacements
-- **Status:** New
+- **Status:** Done: swaps now identify and prominently list affected packets.
 - **Page:** Review page
 - **Issue:** When questions are added to packets, no tracking of review needed
 - **Solution:**
@@ -163,7 +164,7 @@ These items work together to improve the conflict-resolution workflow:
 ## 🟢 Low Priority (Nice-to-Have or Low Effort)
 
 ### 11. Add Undo/Redo and Revision History
-- **Status:** New
+- **Status:** Done: Manual placements now have bounded Undo/Redo history stored in project snapshots.
 - **Features:**
   - Undo Swap button (simpler, focus here first)
   - Viewable revision history (future)
@@ -184,7 +185,7 @@ These items work together to improve the conflict-resolution workflow:
 - **Impact:** Low-Medium — improves responsiveness
 
 ### 14. Review flag needs visible feedback
-- **Status:** New
+- **Status:** Done: marked questions use an active Mark control, mark counts, badges and save/resolution feedback.
 - **Page:** Review page
 - **Issue:** Clicking flag icon shows no feedback. Purpose unclear.
 - **Solution:**
@@ -201,7 +202,7 @@ These items work together to improve the conflict-resolution workflow:
 - **Impact:** Low — cosmetic bug
 
 ### 16. Make editor mark resolution clearer
-- **Status:** New
+- **Status:** Done: Mark resolved/Reopen remains available in the editor and now reports success feedback.
 - **Page:** Review page (editor marks)
 - **Issue:** Unclear how to mark editor marks as resolved
 - **Solution:**

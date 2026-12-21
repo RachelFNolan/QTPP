@@ -125,6 +125,9 @@ selected tab stays active when you leave and return to Review in the same
 session; generating a new draft returns to Distribution Check. Arrow keys,
 Home and End also navigate the tabs.
 
+The conflict tab can filter active concerns by status, pair type and category.
+Results are paged so large drafts do not render every concern at once.
+
 Start with **Distribution Check** for packet sizes, category requirements,
 counts and hard-rule violations. The review summary also reports set-wide
 violations and leftovers. **Review potential auto-detected conflicts** presents alternate
@@ -152,11 +155,17 @@ concern that remains open. **Dismiss** removes it from the active list;
 you can restore dismissed suggestions from their history. After addressing a
 kept concern, use **Resolved: I fixed this**; resolved items remain in the history
 overview and can be reopened. Add an editor note to a suggestion when useful.
-When confirming a pair, you may opt in to using it as a soft preference in
-later drafts and suggested fixes. This preference is not a hard rule, and
-approved pairs still together are reported after generation.
+For a pair, choose **Not a conflict**, **Soft conflict**, or **Hard conflict**.
+Not a conflict removes the constraint. A soft conflict asks later drafts and
+suggested fixes to keep the pair apart but allows both questions to share a
+packet. A hard conflict prevents the pair from sharing a packet in future
+reruns and reports infeasibility if the remaining pool cannot satisfy it.
 
 Use **Manual packet ordering and review** to inspect and move questions.
+Use the **Cards/Table** selector to switch packet presentation. The table
+shows category, detected era and region tags, question text, answer text and
+mark status. Cards and the table share the same move, mark and recalculation
+workflow.
 **Editor notes and question marks** is available in both this tab and the
 conflicts tab. An editor note can describe a packet or link one or two questions.
 Choose a question in the shared notes area or use its ⚑ button in the manual tab to open a
@@ -166,9 +175,10 @@ packet picker shows mark counts, and the Review overview links to each mark.
 Marks can be edited, resolved, reopened or removed. They follow questions
 when moved or reordered, appear in Audit, and do not change scores or hard-rule
 validation. When linking another question, the picker shows its packet, TU
-(tossup) or B (bonus) number, category and answer preview. For a linked mark,
-“Also record the pair as Too similar” is a separate opt-in label used by
-re-runs; it is not the soft preference above.
+(tossup) or B (bonus) number, category and answer preview. For a linked mark, use the same pair-choice control to choose Not a conflict,
+Soft conflict or Hard conflict. Mark choice and editor-mark status are separate:
+resolving a mark closes the follow-up, while the pair choice remains available
+until it is changed or dismissed.
 
 Review one or more packets before attempting fixes. For a linked pair,
 **Suggest swaps** previews up to three valid swaps or rearrangements,
@@ -185,6 +195,11 @@ preview lists other questions in the same or alternate subcategory (unassigned
 ones first) as candidates for a manual move; these are not checked against the
 hard rules, so recalculate after moving one. Recalculate manual placement edits
 before asking for suggestions.
+
+Use the up/down and Move controls, or drag a tossup or bonus onto another
+position or packet of the same type. Each manual placement transaction can be
+undone or redone from the Manual tab. Recalculate and validate the draft after
+editing; affected packets remain flagged until they are marked reviewed.
 
 To start review notes over, use **Reset all notes and concerns…** under
 **Editor notes and question marks**. After confirmation it clears every
@@ -237,5 +252,8 @@ author fields.
 
 Hard-rule violations and empty packets block export. Export only after
 reviewing the final packet contents and any remaining audit flags. The
+Export view also summarizes open marks, open concerns, flagged packets and
+hard conflict pairs. Enable **Block export when a hard conflict pair shares a packet**
+for strict export gating.
 [technical reference](./reference.md#generating-and-exporting-packets)
 describes the Python export functions and output details.

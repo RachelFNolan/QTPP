@@ -727,8 +727,25 @@ class WorkspaceTests(unittest.TestCase):
         )
         result = self.workspace.review([{"tossups": [], "bonuses": ["b-1"]}])
         self.assertTrue(result["draft"]["report"]["hard_errors"])
+        self.assertTrue(result["draft"]["report"]["hard_suggestions"])
         with self.assertRaisesRegex(WorkspaceError, "Resolve hard-rule violations"):
             self.workspace.export()
+
+    def test_strict_hard_conflict_pair_blocks_export(self) -> None:
+        self.workspace.generate(
+            {
+                "template": tiny_template(),
+                "packet_count": 1,
+                "solvers": ["baseline"],
+                "similarities": ["balanced-tfidf"],
+            }
+        )
+        with self.assertRaisesRegex(WorkspaceError, "hard conflict pairs"):
+            self.workspace.export({
+                "formats": ["json"],
+                "strict_hard_pairs": True,
+                "hard_pairs": [["tu-1", "b-1"]],
+            })
 
     def test_unrecognized_audit_request_asks_for_clarification(self) -> None:
         self.workspace.generate(

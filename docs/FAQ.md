@@ -62,9 +62,9 @@ drafts are hidden, while explicitly confirmed concerns remain available.
 Editor notes are observations you choose to record. Use the question selector
 in the shared notes area or a question's ⚑ button in the manual tab to create
 a separate question mark for your own follow-up; marks do not affect scores or
-hard-rule validation. A linked mark can optionally record a “Too similar” pair
-label for re-runs. This is separate from opting a confirmed concern into a
-soft pair preference for future drafts and suggested fixes.
+hard-rule validation. A linked mark can choose Not a conflict, Soft conflict,
+or Hard conflict for the pair. Soft conflicts prefer separation; hard conflicts
+prevent the pair from sharing a packet in future reruns and drafts.
 
 ## Which solver should I use?
 

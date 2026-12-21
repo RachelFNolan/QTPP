@@ -467,3 +467,29 @@ input[aria-invalid="true"] { border-color: var(--red); background: #fff7f6; }
 .mark-summary .link-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .mark-summary p { margin: 5px 0; color: #5e6b7f; font-size: 11px; }
 .mark-note-text { color: #5e6b7f; }
+.review-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.review-table th,
+.review-table td {
+  border-top: 1px solid var(--border);
+  padding: 0.6rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.review-table th {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.packet-tag-summary {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 1rem;
+}
+.question-cell[draggable="true"] {
+  cursor: grab;
+}

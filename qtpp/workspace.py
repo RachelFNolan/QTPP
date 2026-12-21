@@ -50,8 +50,26 @@ from .family_suggest import suggested_tags
 from .similarity import SimilarityWeights, build_similarity, question_text
 from .solving import InfeasibleError, PoolIndex, validate_layouts
 from .template_json import load_template, template_from_dict, template_to_dict
-from .time_place import detect_century
+from .time_place import detect_century, detect_era, detect_region
 from .templates import BuildTemplate
+
+
+def _hard_rule_suggestions(errors: Sequence[str]) -> list[str]:
+    suggestions = []
+    for error in errors:
+        if "separation" in error.lower() or "window" in error.lower():
+            suggestion = "Move one member of the repeated pair away from the other packet window, or relax the enabled separation rule."
+        elif "quota" in error.lower() or "category" in error.lower():
+            suggestion = "Move a question with the under- or over-filled category selector, or adjust the quota if the distribution should change."
+        elif "packet" in error.lower() and ("too few" in error.lower() or "too many" in error.lower()):
+            suggestion = "Move a tossup or bonus to restore the packet size bounds."
+        elif "twice" in error.lower() or "unknown" in error.lower():
+            suggestion = "Remove the duplicate or unknown question ID, then recalculate the placement."
+        else:
+            suggestion = "Review the affected packet and replace or move a question while preserving all hard rules."
+        if suggestion not in suggestions:
+            suggestions.append(suggestion)
+    return suggestions
 
 
 DEFAULT_TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
@@ -396,6 +414,9 @@ class Workspace:
                     "preferred_pairs": request.get(
                         "preferred_pairs", self._last_request.get("preferred_pairs", [])
                     ),
+                    "hard_pairs": request.get(
+                        "hard_pairs", self._last_request.get("hard_pairs", [])
+                    ),
                 }
             )
             payload = self._select_run(min(selected_before, len(self._runs) - 1))
@@ -472,6 +493,18 @@ class Workspace:
             ):
                 raise WorkspaceError("Each preferred pair must contain two different pool questions.")
             preferred.add(tuple(sorted(pair)))
+        hard_raw = request.get("hard_pairs", [])
+        if not isinstance(hard_raw, list):
+            raise WorkspaceError("hard_pairs must be an array.")
+        hard: set[tuple[str, str]] = set()
+        for pair in hard_raw:
+            if (
+                not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(item, str) and item in known for item in pair)
+                or pair[0] == pair[1]
+            ):
+                raise WorkspaceError("Each hard pair must contain two different pool questions.")
+            hard.add(tuple(sorted(pair)))
         approved = Judgments(frozenset(preferred))
         combined = Judgments(
             judgments.similar | approved.similar,
@@ -515,8 +548,9 @@ class Workspace:
                 options: dict[str, Any] = {}
                 if preferred:
                     options["preferred_pairs"] = sorted(preferred)
-                if separate and solver_id == "cpsat":
-                    options["separate"] = sorted(judgments.similar)
+                separation_pairs = sorted(hard | (judgments.similar if separate else set()))
+                if separation_pairs:
+                    options["separate"] = separation_pairs
                 try:
                     generated = generate_packets(
                         pool,
@@ -589,6 +623,7 @@ class Workspace:
             "similar": len(judgments.similar),
             "different": len(judgments.different),
             "approved_preferences": len(preferred),
+            "hard_pairs": len(hard),
         }
         self._template = template
         self._runs = runs
@@ -836,6 +871,16 @@ class Workspace:
                     or pair[0] == pair[1]):
                     raise WorkspaceError("Each preferred pair must contain two different pool questions.")
                 preferred.add(tuple(sorted(pair)))
+            hard_raw = request.get("hard_pairs", [])
+            if not isinstance(hard_raw, list):
+                raise WorkspaceError("hard_pairs must be an array.")
+            hard: set[tuple[str, str]] = set()
+            for pair in hard_raw:
+                if (not isinstance(pair, list) or len(pair) != 2
+                    or not all(isinstance(item, str) and item in index.selector_of for item in pair)
+                    or pair[0] == pair[1]):
+                    raise WorkspaceError("Each hard pair must contain two different pool questions.")
+                hard.add(tuple(sorted(pair)))
             scorer = JudgedPairScorer(run.scorer, Judgments(frozenset(preferred)))
             def preference_count(items: Sequence[PacketLayout]) -> int:
                 return Judgments(frozenset(preferred)).flagged_together(
@@ -890,6 +935,13 @@ class Workspace:
                             PacketLayout(tuple(item["tossups"]), tuple(item["bonuses"]))
                             for item in copies
                         ]
+                        if any(
+                            pair in hard
+                            for layout in proposed
+                            for packet_ids in [set((*layout.tossups, *layout.bonuses))]
+                            for pair in (tuple(sorted((a, b))) for a, b in combinations(sorted(packet_ids), 2))
+                        ):
+                            continue
                         if validate_layouts(index, run.spec, proposed)[0]:
                             continue
                         if destination == packet:
@@ -1058,6 +1110,31 @@ class Workspace:
                 request = {}
             elif not isinstance(request, Mapping):
                 raise WorkspaceError("Export request must be an object.")
+            if request.get("strict_hard_pairs", False):
+                raw_pairs = request.get("hard_pairs", [])
+                if not isinstance(raw_pairs, list):
+                    raise WorkspaceError("hard_pairs must be an array.")
+                known = _questions_by_id(pool)
+                hard_pairs = set()
+                for pair in raw_pairs:
+                    if (
+                        not isinstance(pair, list) or len(pair) != 2
+                        or not all(isinstance(item, str) and item in known for item in pair)
+                        or pair[0] == pair[1]
+                    ):
+                        raise WorkspaceError("Each hard pair must contain two different pool questions.")
+                    hard_pairs.add(tuple(sorted(pair)))
+                together = [
+                    pair for pair in sorted(hard_pairs)
+                    if any(pair[0] in (*layout.tossups, *layout.bonuses)
+                           and pair[1] in (*layout.tossups, *layout.bonuses)
+                           for layout in layouts)
+                ]
+                if together:
+                    raise WorkspaceError(
+                        "Resolve unresolved hard conflict pairs before export: "
+                        + ", ".join(f"{first} ↔ {second}" for first, second in together)
+                    )
             formats = request.get("formats", ["json"])
             if (
                 not isinstance(formats, list)
@@ -1459,6 +1536,7 @@ class Workspace:
                     "score": _score_dict(score),
                     "leftover_ids": list(leftover_ids),
                     "hard_errors": list(errors),
+                    "hard_suggestions": _hard_rule_suggestions(errors),
                     "approved_pairs_together": [
                         list(pair)
                         for pair in (self._last_request or {}).get("preferred_pairs", [])
@@ -1641,6 +1719,8 @@ def _question_dict(question: Tossup | Bonus, question_type: str) -> dict[str, An
                 [question.leadin, *(part.question for part in question.parts)]
             ),
         )
+    record["era"] = detect_era(record["text"])
+    record["region"] = detect_region(record["text"])
     return record
 
 

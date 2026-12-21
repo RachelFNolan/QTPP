@@ -32,6 +32,10 @@ Working notes on what to build next and what might be worth cutting. Items are j
   pairs that remain together, but preferences are not hard constraints.
 - **Consecutive bonus penalties.** Adjacent-category scoring now covers both
   tossup and bonus sequences.
+- **Complete review workflow controls.** Review supports paged/filterable
+  conflicts, drag-and-drop and keyboard placement controls, Undo/Redo,
+  Cards/Table presentation, detected era and region tags, replacement review
+  tracking, hard-rule remediation suggestions, and pre-export safeguards.
 - **Formatted question text in Audit.** The pair view renders supported
   bold, italic and underline markup instead of showing plain question text.
 
@@ -46,10 +50,8 @@ Working notes on what to build next and what might be worth cutting. Items are j
 
 ### Review and audit
 
-- **Undo and redo in Review**, and drag-and-drop to reorder or move questions, in place of the up, down and move controls.
-- **Show more than the top 20 conflicts**, with filters by packet, category, label status and type pair, and a "label next unlabeled pair" flow to build the cache faster.
-- **Explain hard-rule failures** with a suggested fix, for example which quota to loosen when a pool is infeasible or a hard separation can't be met.
-- **Flag or block a "too similar" pair at export** if it is still in one packet, as an option.
+- **Add a "label next unlabeled pair" flow** to build the cache faster after
+  conflict filtering.
 - **Add an optional author-grouping hard rule.** Let users who need it keep
   questions by the same author together in one packet, rather than spreading
   that author's questions across packets.

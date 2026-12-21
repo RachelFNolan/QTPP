@@ -275,7 +275,7 @@ the reported metrics.
 The browser's portable project is a versioned JSON object with `format`
 `qtpp-project`, `version` 1, a `workspace` snapshot and browser `ui` state.
 It contains question text, packet placements, review marks and concerns,
-settings, and approved pair preferences. It is distinct from packet export
+settings, and pair-severity choices. It is distinct from packet export
 JSON and should be treated as potentially sensitive local data. The browser
 also stores this object in IndexedDB for restoration at the same origin.
 
@@ -309,4 +309,5 @@ python3 -m pip install -r requirements-export.txt
 
 The browser Export view can produce JSON, DOCX, and PDF files and bundle the
 selection in a ZIP download. Empty packets and hard-rule violations block
-export.
+export. It can also summarize open marks and concerns and optionally block
+export when a configured hard pair shares a packet.

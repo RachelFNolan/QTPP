@@ -307,6 +307,10 @@
             <label><input type="checkbox" name="export-format" value="pdf"> PDF</label>
             <p class="small muted-text">Each packet is exported separately in every selected format, and all files download together in one .zip. JSON remains selected by default.</p>
           </fieldset>
+          <fieldset>
+            <legend>Review safeguards</legend>
+            <label><input type="checkbox" id="export-strict-hard-pairs"> Block export when a hard conflict pair shares a packet</label>
+          </fieldset>
           <details class="export-content">
             <summary>Document contents</summary>
             <div class="field-grid two">
