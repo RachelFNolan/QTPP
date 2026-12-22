@@ -250,6 +250,49 @@ test("manual review can switch to a compact table", () => {
   assert.match(html, /<table class="review-table">/);
   assert.match(html, /data-review-view/);
   assert.match(html, /Era \/ region/);
+  assert.match(html, /data-regenerate-packet/);
+});
+
+test("regenerate uses current placements and supports undo without discarding notes", async () => {
+  const h = reviewHarness();
+  h.state.dirty = true;
+  h.state.concerns.note = { note: "Keep this" };
+  h.state.reviewHistory = [];
+  h.state.reviewFuture = [];
+  let request;
+  h.context.api = async (route, body) => {
+    request = { route, body };
+    return { draft: { packets: [{ tossups: ["tu-1"], bonuses: ["b-1"] }] } };
+  };
+  h.context.updateRunState = (payload) => {
+    h.state.layouts = payload.draft.packets;
+    h.state.dirty = false;
+  };
+  h.click("packet-list", "[data-regenerate-packet]", {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(request.route, "/api/regenerate-packet");
+  assert.deepEqual(JSON.parse(JSON.stringify(request.body)), {
+    packet_index: 0, packets: [{ tossups: ["tu-1"], bonuses: ["b-1"] }],
+  });
+  assert.equal(h.state.reviewHistory.length, 1);
+  assert.equal(h.state.concerns.note.note, "Keep this");
+  assert.deepEqual(Array.from(h.state.reviewNeeds), [0]);
+  assert.equal(h.state.dirty, false);
+  h.click("packet-list", "[data-review-history]", { dataset: { reviewHistory: "undo" } });
+  assert.equal(h.state.dirty, true);
+  assert.equal(h.state.reviewFuture.length, 1);
+});
+
+test("failed packet regeneration leaves current edits and history intact", async () => {
+  const h = reviewHarness();
+  h.state.dirty = true;
+  h.state.reviewHistory = [];
+  h.context.api = async () => { throw new Error("Cannot regenerate"); };
+  h.click("packet-list", "[data-regenerate-packet]", {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.state.dirty, true);
+  assert.equal(h.state.reviewHistory.length, 0);
+  assert.equal(h.context.lastNotice.message, "Cannot regenerate");
 });
 
 test("era and region tags belong to individual questions in Review", () => {

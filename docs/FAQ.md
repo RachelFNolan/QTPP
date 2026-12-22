@@ -56,6 +56,9 @@ Check** for hard-rule checks and **Manual packet ordering and review** to move
 questions. Choosing another packet returns to **Distribution Check**; links to
 a specific concern or question open its relevant tab. Editor notes and
 question marks are available in both the conflicts and manual tabs.
+In the manual tab, **Regenerate this packet** reorders its current questions
+and recalculates the draft without changing packet membership. It cannot remove
+conflicts that require separating questions into different packets.
 Era and region suggestions are experimental, local-model suggestions for
 individual History, Literature and Fine Arts questions; they can be wrong or
 absent. **Edit tags** adds or removes labels. Edits last only in this tab,

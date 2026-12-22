@@ -769,6 +769,7 @@ function renderReview() {
           <strong>${escapeHtml(packet.name)}</strong>
           <span>${state.layouts[packetIndex].tossups.length} tossups · ${state.layouts[packetIndex].bonuses.length} bonuses</span>
           <span class="actions">
+            <button type="button" class="button secondary small" data-regenerate-packet ${state.validatingReview || state.applyingSwap ? "disabled" : ""}>Regenerate this packet</button>
             <button type="button" class="button secondary small" data-review-history="undo" ${state.reviewHistory?.length ? "" : "disabled"}>Undo move</button>
             <button type="button" class="button secondary small" data-review-history="redo" ${state.reviewFuture?.length ? "" : "disabled"}>Redo move</button>
             <label>View
@@ -779,6 +780,7 @@ function renderReview() {
             </label>
           </span>
         </header>
+        <p class="small muted-text">Regeneration reorders this packet's current questions; it cannot separate questions into different packets.</p>
         <div class="packet-body">
           ${state.reviewViewMode === "table"
             ? renderPacketTable(state.layouts[packetIndex], packetIndex, questions)
@@ -897,6 +899,7 @@ let reviewDragType = null;
 let reviewDragFrom = null;
 
 byId("packet-list").addEventListener("dragstart", (event) => {
+  if (state.validatingReview || state.applyingSwap) { event.preventDefault(); return; }
   const cell = event.target.closest("[data-drag-id]");
   if (!cell) return;
   reviewDragId = cell.dataset.dragId;
@@ -910,6 +913,7 @@ byId("packet-list").addEventListener("dragover", (event) => {
 });
 
 byId("packet-list").addEventListener("drop", (event) => {
+  if (state.validatingReview || state.applyingSwap) return;
   const target = event.target.closest("[data-drag-id]");
   if (!target || !reviewDragId || !state.layouts) return;
   event.preventDefault();
@@ -1740,8 +1744,27 @@ byId("packet-list").addEventListener("change", (event) => {
   renderReview();
 });
 byId("packet-list").addEventListener("click", (event) => {
+  const regenerate = event.target.closest("[data-regenerate-packet]");
+  if (regenerate) {
+    if (!state.layouts || state.validatingReview || state.applyingSwap) return;
+    const packet = state.reviewPacket;
+    const before = JSON.stringify(state.layouts);
+    state.validatingReview = true;
+    setBusy(regenerate, true, "Regenerating…");
+    api("/api/regenerate-packet", { packet_index: packet, packets: JSON.parse(before) })
+      .then((payload) => {
+        rememberReviewPlacement();
+        markPacketsForReview([packet]);
+        updateRunState(payload, true);
+        setNotice("Packet reordered and draft recalculated. Recheck its conflicts and distribution.", "success");
+      })
+      .catch((error) => setNotice(error.message, "error"))
+      .finally(() => { state.validatingReview = false; setBusy(regenerate, false); renderReview(); });
+    return;
+  }
   const historyButton = event.target.closest("[data-review-history]");
   if (historyButton) {
+    if (state.validatingReview || state.applyingSwap) return;
     const action = historyButton.dataset.reviewHistory;
     if (action === "undo" && state.reviewHistory?.length) {
       state.reviewFuture = state.reviewFuture || [];
@@ -1795,7 +1818,9 @@ byId("packet-list").addEventListener("click", (event) => {
   if (reset) { resetReviewNotes(reset); return; }
   const undo = event.target.closest("[data-undo-swap]");
   if (undo && state.lastSwap) {
+    if (state.validatingReview || state.applyingSwap) return;
     const swap = state.lastSwap;
+    state.applyingSwap = true;
     setBusy(undo, true, "Undoing…");
     api("/api/review", { packets: swap.beforeLayouts }).then((payload) => {
       state.lastSwap = null;
@@ -1803,11 +1828,12 @@ byId("packet-list").addEventListener("click", (event) => {
       updateRunState(payload, true);
       setNotice("Swap undone and distribution revalidated.", "success");
     }).catch((error) => setNotice(error.message, "error"))
-      .finally(() => setBusy(undo, false));
+      .finally(() => { state.applyingSwap = false; setBusy(undo, false); renderReview(); });
     return;
   }
   const apply = event.target.closest("[data-apply-swap]");
   if (apply) {
+    if (state.validatingReview || state.applyingSwap) return;
     const preview = state.swapPreview;
     const candidate = preview?.suggestions[Number(apply.dataset.applySwap)];
     if (!candidate || preview.before !== JSON.stringify(state.layouts)) {

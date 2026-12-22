@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import math
+import random
 import re
 import tempfile
 import threading
@@ -51,7 +52,7 @@ from .review_tags import CATEGORIES, MODEL_NAME, ReviewTagger, vocabulary
 from .scoring import PacketLayout, ScoreScales, SoftScore, SoftWeights, score_layouts
 from .family_suggest import suggested_tags
 from .similarity import SimilarityWeights, build_similarity, question_text
-from .solving import InfeasibleError, PoolIndex, validate_layouts
+from .solving import InfeasibleError, PoolIndex, optimize_order, validate_layouts
 from .template_json import load_template, template_from_dict, template_to_dict
 from .time_place import detect_century, detect_era, detect_region
 from .templates import BuildTemplate
@@ -852,34 +853,58 @@ class Workspace:
             ),
         )
 
+    def _review_layouts(self, layouts_data: Any) -> list[PacketLayout]:
+        run = self._require_run()
+        if not isinstance(layouts_data, list) or len(layouts_data) != run.spec.packet_count:
+            raise WorkspaceError(f"Provide exactly {run.spec.packet_count} packet layouts.")
+        layouts: list[PacketLayout] = []
+        for number, layout in enumerate(layouts_data, start=1):
+            if not isinstance(layout, dict):
+                raise WorkspaceError(f"Packet {number} layout must be an object.")
+            try:
+                tossups = _string_list(layout.get("tossups"), f"packet {number} tossups")
+                bonuses = _string_list(layout.get("bonuses"), f"packet {number} bonuses")
+            except ValueError as error:
+                raise WorkspaceError(str(error)) from error
+            layouts.append(PacketLayout(tuple(tossups), tuple(bonuses)))
+        errors, _ = validate_layouts(PoolIndex.from_pool(self._require_pool()), run.spec, layouts)
+        structural_errors = tuple(
+            error for error in errors
+            if "unknown or mistyped" in error or "assigned twice" in error
+        )
+        if structural_errors:
+            raise WorkspaceError(
+                "Placements must reference known questions exactly once: "
+                + "; ".join(structural_errors)
+            )
+        return layouts
+
+    def regenerate_packet(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """Reorder one packet's current questions and recalculate the draft."""
+        with self._lock:
+            run = self._require_run()
+            layouts = self._review_layouts(request.get("packets"))
+            packet = request.get("packet_index")
+            if isinstance(packet, bool) or not isinstance(packet, int) or not 0 <= packet < len(layouts):
+                raise WorkspaceError("Choose a valid packet to regenerate.")
+            index = PoolIndex.from_pool(self._require_pool())
+            layouts[packet] = optimize_order(
+                layouts[packet], index.category_of, run.scorer, run.weights,
+                random.Random(run.generated.report.seed),
+                separation=run.spec.separation, selector_of=index.selector_of,
+                scales=run.scales,
+            )
+            return self.review([
+                {"tossups": list(layout.tossups), "bonuses": list(layout.bonuses)}
+                for layout in layouts
+            ])
+
     def review(self, layouts_data: Any) -> dict[str, Any]:
         with self._lock:
             pool = self._require_pool()
             run = self._require_run()
-            if not isinstance(layouts_data, list) or len(layouts_data) != run.spec.packet_count:
-                raise WorkspaceError(
-                    f"Provide exactly {run.spec.packet_count} packet layouts."
-                )
-            layouts: list[PacketLayout] = []
-            for number, layout in enumerate(layouts_data, start=1):
-                if not isinstance(layout, dict):
-                    raise WorkspaceError(f"Packet {number} layout must be an object.")
-                tossups = _string_list(layout.get("tossups"), f"packet {number} tossups")
-                bonuses = _string_list(layout.get("bonuses"), f"packet {number} bonuses")
-                layouts.append(PacketLayout(tuple(tossups), tuple(bonuses)))
-
-            index = PoolIndex.from_pool(pool)
-            errors, leftovers = validate_layouts(index, run.spec, layouts)
-            structural_errors = tuple(
-                error
-                for error in errors
-                if "unknown or mistyped" in error or "assigned twice" in error
-            )
-            if structural_errors:
-                raise WorkspaceError(
-                    "Placements must reference known questions exactly once: "
-                    + "; ".join(structural_errors)
-                )
+            layouts = self._review_layouts(layouts_data)
+            errors, leftovers = validate_layouts(PoolIndex.from_pool(pool), run.spec, layouts)
             if self._draft is None:
                 raise WorkspaceError("There is no draft to edit.")
             packets = []

@@ -35,7 +35,8 @@ your own pool. You do not need to prepare a CSV or template first.
    Editor notes and ⚑ question marks are available there and in **Manual packet
    ordering and review**. Move questions in the manual tab or preview an optional
    swap (with its estimated index change), approve any change, then revalidate and recheck
-   the affected packets.
+   the affected packets. **Regenerate this packet** reorders its current questions
+   without moving them to other packets; recheck it afterwards.
 5. **Export packet files.** Select the output formats and document fields,
    then download the reviewed files. DOCX and PDF require the optional export
    dependencies.

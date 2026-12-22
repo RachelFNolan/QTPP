@@ -216,6 +216,12 @@ Use the up/down and Move controls, or drag a tossup or bonus onto another
 position or packet of the same type. Each manual placement transaction can be
 undone or redone from the Manual tab. Recalculate and validate the draft after
 editing; affected packets remain flagged until they are marked reviewed.
+**Regenerate this packet** reorders only the selected packet using its current
+questions and the selected draft's scoring settings, including any unrecalculated
+placement edits. It recalculates the entire draft, preserves other packet
+placements, and can be undone with **Undo move**. Recheck the packet afterwards:
+reordering cannot separate questions that are still in the same packet, and
+the optimizer may not eliminate every conflict or hard-rule violation.
 
 To start review notes over, use **Reset all notes and concerns…** under
 **Editor notes and question marks**. After confirmation it clears every

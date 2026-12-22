@@ -75,6 +75,8 @@ class WorkspaceHandler(BaseHTTPRequestHandler):
                 result = self.workspace.rerun(payload)
             elif route == "/api/review":
                 result = self.workspace.review(payload.get("packets"))
+            elif route == "/api/regenerate-packet":
+                result = self.workspace.regenerate_packet(payload)
             elif route == "/api/review-tags":
                 if payload:
                     raise WorkspaceError("Review tags does not accept request parameters.")

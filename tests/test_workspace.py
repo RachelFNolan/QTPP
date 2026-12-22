@@ -141,6 +141,98 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(review["errors"], [])
         self.assertTrue(any(item["kind"] == "pairing" for item in review["suggestions"]))
 
+    def test_regenerate_packet_uses_current_placements_and_preserves_membership(self) -> None:
+        original = tiny_pool()
+        tossups = tuple(
+            replace(original.tossups[0], metadata=QuestionMetadata(
+                f"tu-{i}", Topic("History" if i % 4 < 2 else "Science", "General")
+            ))
+            for i in range(8)
+        )
+        bonuses = tuple(
+            replace(original.bonuses[0], metadata=QuestionMetadata(
+                f"b-{i}", Topic("History" if i % 4 < 2 else "Science", "General")
+            ))
+            for i in range(8)
+        )
+        self.workspace._set_pool(replace(original, tossups=tossups, bonuses=bonuses))
+        template = {**tiny_template(), "tossup_capacity": 4, "bonus_capacity": 4}
+        self.workspace.generate({
+            "template": template, "packet_count": 2, "seed": 7,
+            "solvers": ["baseline"], "similarities": ["topics-only"], "baseline_samples": 1,
+        })
+        layouts = [
+            {"tossups": [f"tu-{i}" for i in range(4)],
+             "bonuses": [f"b-{i}" for i in range(4)]},
+            {"tossups": [f"tu-{i}" for i in range(7, 3, -1)],
+             "bonuses": [f"b-{i}" for i in range(7, 3, -1)]},
+        ]
+        result = self.workspace.regenerate_packet({"packet_index": 0, "packets": layouts})
+        packets = result["draft"]["packets"]
+        self.assertEqual(packets[1]["tossups"], layouts[1]["tossups"])
+        self.assertEqual(packets[1]["bonuses"], layouts[1]["bonuses"])
+        for kind in ("tossups", "bonuses"):
+            self.assertCountEqual(packets[0][kind], layouts[0][kind])
+            self.assertNotEqual(packets[0][kind], layouts[0][kind])
+            categories = ["History" if int(qid.split("-")[1]) % 4 < 2 else "Science"
+                          for qid in packets[0][kind]]
+            self.assertTrue(all(a != b for a, b in zip(categories, categories[1:])))
+        self.assertEqual(result["draft"]["report"]["hard_errors"], [])
+        self.assertEqual(self.workspace.project()["draft_packets"][1]["tossups"][0]["question_id"], "tu-7")
+
+        before = json.loads(json.dumps(self.workspace.project()))
+        with self.assertRaises(WorkspaceError):
+            self.workspace.regenerate_packet({"packet_index": True, "packets": layouts})
+        invalid = [dict(layout) for layout in layouts]
+        invalid[0]["tossups"] = ["missing"]
+        with self.assertRaises(WorkspaceError):
+            self.workspace.regenerate_packet({"packet_index": 0, "packets": invalid})
+        self.assertEqual(json.loads(json.dumps(self.workspace.project())), before)
+
+    def test_regenerate_packet_reports_remaining_distribution_errors(self) -> None:
+        self.workspace.generate({
+            "template": tiny_template(), "packet_count": 1,
+            "solvers": ["baseline"], "similarities": ["balanced-tfidf"],
+            "baseline_samples": 1,
+        })
+        result = self.workspace.regenerate_packet({
+            "packet_index": 0, "packets": [{"tossups": [], "bonuses": ["b-1"]}],
+        })
+        self.assertEqual(result["draft"]["packets"][0]["tossups"], [])
+        self.assertTrue(result["draft"]["report"]["hard_errors"])
+
+    def test_regenerate_packet_respects_order_dependent_separation(self) -> None:
+        original = tiny_pool()
+        categories = ("History", "Science", "Literature", "Arts")
+        self.workspace._set_pool(replace(
+            original,
+            tossups=tuple(replace(original.tossups[0], metadata=QuestionMetadata(
+                f"tu-{i}", Topic(category, "General")
+            )) for i, category in enumerate(categories)),
+            bonuses=tuple(replace(original.bonuses[0], metadata=QuestionMetadata(
+                f"b-{i}", Topic(category, "General")
+            )) for i, category in enumerate(categories)),
+        ))
+        template = {
+            **tiny_template(), "tossup_capacity": 4, "bonus_capacity": 4,
+            "separation": {"window": 1, "by_category": True, "by_subcategory": False},
+        }
+        self.workspace.generate({
+            "template": template, "packet_count": 1, "seed": 7,
+            "solvers": ["baseline"], "similarities": ["topics-only"], "baseline_samples": 1,
+        })
+        result = self.workspace.regenerate_packet({
+            "packet_index": 0, "packets": [{
+                "tossups": [f"tu-{i}" for i in range(4)],
+                "bonuses": [f"b-{i}" for i in range(4)],
+            }],
+        })
+        self.assertEqual(result["draft"]["report"]["hard_errors"], [])
+        packet = result["draft"]["packets"][0]
+        for i in range(4):
+            self.assertGreater(abs(packet["tossups"].index(f"tu-{i}") -
+                                   packet["bonuses"].index(f"b-{i}")), 1)
+
     def test_packet_review_explains_alternate_subcategory_overlap(self) -> None:
         pool = tiny_pool()
         tossup = replace(pool.tossups[0], metadata=replace(
@@ -831,6 +923,11 @@ class WorkspaceTests(unittest.TestCase):
                         "similarities": ["balanced-tfidf"],
                     },
                 )
+                regenerated = self._post(
+                    server.server_port, "/api/regenerate-packet",
+                    {"packet_index": 0, "packets": [{"tossups": ["tu-1"], "bonuses": ["b-1"]}]},
+                )
+                self.assertEqual(regenerated["draft"]["packets"][0]["tossups"], ["tu-1"])
                 audit = self._post(
                     server.server_port,
                     "/api/audit",
